@@ -1,4 +1,4 @@
-# i8_7c.py - 7-colour support for the Creality SPARKX i8 using a CFS Nano
+# i8_7c.py - 7-color support for the Creality SPARKX i8 using a CFS Nano
 #
 # Lanes 1-3: bare spools (T0-T2, stock).  Lane 4: CFS Nano slots A-D
 # through a 4-to-1 hub (T3-T6).  Switching between Nano slots runs a
@@ -36,7 +36,7 @@ class ChangeError(Exception):
     pass
 
 
-class I8SevenColour:
+class I8SevenColor:
     def __init__(self, config):
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
@@ -281,7 +281,7 @@ class I8SevenColour:
         return self.mgr.resp_handle(resp)
 
     def _chute_pos(self):
-        # Stock colour-change purge position: [box] extrude_pos_x/y (277,130).
+        # Stock color-change purge position: [box] extrude_pos_x/y (277,130).
         if self.chute_x is not None and self.chute_y is not None:
             return self.chute_x, self.chute_y
         settings = self.printer.lookup_object('configfile').get_status(
@@ -890,4 +890,4 @@ class I8SevenColour:
 
 
 def load_config(config):
-    return I8SevenColour(config)
+    return I8SevenColor(config)

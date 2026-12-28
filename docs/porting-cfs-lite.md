@@ -13,7 +13,7 @@ through a 4-to-1 hub (`T3`–`T6` = Lite slots A–D).
 |---|---|---|
 | Stock i8 support | Detected and drivable, but **not used for printing** (`cfs_nano` not in `feeder_manager` `auto_discover`) | **Fully supported**: the i8 "Combo" is an i8 + Lite (`auto_discover = cfs_lite`) |
 | What the firmware does when it attaches | Hybrid state: `quad_rack` stays active, lanes untouched | The closed `quad_lite_wrapper` engine takes over **all four lanes**, overrides `BOX_*` commands and the Tnn map, and hard-maps Lite A–D → lanes 1–4 |
-| Driver code readable? | Yes: `box_cfs_nano.py`, `extDev.py` | Engine is closed (`quad_lite_wrapper*.so`), so behaviour has to be learned from logs, `strings` names and bus traffic |
+| Driver code readable? | Yes: `box_cfs_nano.py`, `extDev.py` | Engine is closed (`quad_lite_wrapper*.so`), so behavior has to be learned from logs, `strings` names and bus traffic |
 | Bus address | `0x35` | `0x31` (CFS-Lite table, broadcast `0xFA`), assigned by stock `auto_addr` |
 
 The Nano works because the firmware leaves it alone. With a Lite, the firmware *wants* it, and switches the whole

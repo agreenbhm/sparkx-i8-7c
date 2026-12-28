@@ -21,7 +21,7 @@ Snapshots: `recon/stock-config/`, `recon/extras-listing.txt`, `recon/gcode-help.
 - Both are asynchronous (reactor timer); progress is observable at `printer.feeder_filament_op`
   (`active`, per-step `results`). Mid-print primitives also exist (`QUAD_RACK_CR_CUT`,
   `QUAD_RACK_CR_RETRUDE`, `QUAD_RACK_CR_EXTRUDE`, `QUAD_RACK_CR_FLUSH` via `M8200`).
-- `QUAD_RACK_MODIFY_TN_DATA` exists to update lane 4's colour/material after a swap.
+- `QUAD_RACK_MODIFY_TN_DATA` exists to update lane 4's color/material after a swap.
 - Stock retrude is only 20 mm (out of the drive gears); the box must pull the rest — expected.
 
 ### 3. Bus path — **the accessory bus is CAN, not RS485**
@@ -74,7 +74,7 @@ Snapshots: `recon/stock-config/`, `recon/extras-listing.txt`, `recon/gcode-help.
 | 7 | Orca 7-filament profile | 10% | 90% | Simple tool-change contract. |
 | | **Weighted** | | **~78%** | |
 
-**Overall confidence: ~70% for the Nano** that we reach reliable 7-colour prints without flashing.
+**Overall confidence: ~70% for the Nano** that we reach reliable 7-color prints without flashing.
 (The weighted average is 78%; I discount it because items 3 and 5 are coupled and must all hold —
 a pessimistic all-must-pass product is ~25%, but most items have workarounds, so it's not a fair floor.)
 
@@ -82,12 +82,12 @@ a pessimistic all-must-pass product is ~25%, but most items have workarounds, so
 switch on a spare GPIO (unverified), the i8 auto-addresses CFS IDs 0x01–0x04 so the stock box
 engine is more likely to claim it, larger/pricier. Advantage: most-proven open driver.
 
-**CFS Lite: ~25%** for 7 colours (stock `quad_lite` owns all four lanes).
+**CFS Lite: ~25%** for 7 colors (stock `quad_lite` owns all four lanes).
 
 ## Remaining unknowns only hardware can settle
 1. What `box_wrapper` does when a Nano appears on the bus while the printer is in `quad_rack` mode.
 2. Whether the Nano answers on CAN at the i8 port (very likely — the i8 build includes Nano code).
-3. Air-print/clog detection behaviour during lane-4 box feeding.
+3. Air-print/clog detection behavior during lane-4 box feeding.
 4. Nano feed length/speed to reach the lane-4 sensor through the i8's PTFE path.
 
 ## Update 2026-12-24 — Nano hardware facts (from Creality's i7 kit listing)
@@ -141,13 +141,13 @@ Log excerpt: `recon/nano/attach-log.txt`; state snapshot: `recon/nano/state-afte
 | 7 | Slicer | 90 | 90 | unchanged |
 
 ### Next tests
-1. **Passive**: run a normal 4-colour print with the Nano attached — confirm `box_active` doesn't
-   change stock print behaviour (START_PRINT calls BOX_START_PRINT / prepare checks).
+1. **Passive**: run a normal 4-color print with the Nano attached — confirm `box_active` doesn't
+   change stock print behavior (START_PRINT calls BOX_START_PRINT / prepare checks).
 2. **Passive**: insert filament into Nano slots; observe preload events (`update_state_process`).
 3. **Active (needs approval)**: feed/retract one slot via stock primitives with the output tube
    disconnected from the head.
 
-## Test 2 — normal 4-colour print with Nano attached (2026-12-28) → **paused at self-check**
+## Test 2 — normal 4-color print with Nano attached (2026-12-28) → **paused at self-check**
 - Prep phase OK: quad_rack purged C→D→A→B, homing fine; `retarget box filament_switch_sensor -> sensor N`
   on every lane switch (box engine's sensor follows the active lane — good for lane-4 Nano flow).
 - **Paused at self_check step [11] `sg_flow_calibrate`**: `SG_FLOW_CALIBRATE MATERIAL_ID={filament_id}`
@@ -172,7 +172,7 @@ Log excerpt: `recon/nano/attach-log.txt`; state snapshot: `recon/nano/state-afte
 - **Does not persist across reboot** (verified 2026-12-28 11:58): on boot, `nano_attach` → ~6 s later
   "enable box print" → `box_active=true, normal_quad_rack=false` again. The add-on must re-apply
   `BOX_ENABLE_CFS_PRINT ENABLE=0` after every Nano attach event, not just once at ready.
-- Test 1 conclusion: with box print disabled, a full 4-colour print ran normally with the Nano attached
+- Test 1 conclusion: with box print disabled, a full 4-color print ran normally with the Nano attached
   (it ended on a genuine T1A runout, handled by stock quad_rack logic → pause).
 
 ## Test 2 — filament inserted into Nano slots A, B (2026-12-28 12:01, passive)
@@ -295,7 +295,7 @@ Total 8 min 13 s; ~4–5 min expected after the fix below (and no homing/heating
 - Recovery: cancel → `SEVENC_CHANGE SLOT=<current>` (idle) → reprint. TODO: a `SEVENC_ENGAGE` (sync load +
   purge only) recovery command; document that `SEVENC_NANO_LOAD` alone leaves lane 4 not print-ready.
 
-## Test 6e-3 — **first complete 7-colour print** (2026-12-28 15:31–16:13, SevenColour_Test_2L_C) ✅
+## Test 6e-3 — **first complete 7-color print** (2026-12-28 15:31–16:13, SevenColour_Test_2L_C) ✅
 - 2 layers, 12 tool changes, **6 in-print Nano swaps** (C→D, D→A, A→B, B→A, A→D, D→C), zero pauses/errors.
 - Print 40.4 min / total 42.7 min. Each swap 4 min 15 s – 4 min 49 s (unload ~87 s, load ~76 s, sync ~60 s,
   purge+wipe ~18 s). Sync load: 30/36 rounds OK, rest `0x0A` ERR6 (harmless).
@@ -331,7 +331,7 @@ Total 8 min 13 s; ~4–5 min expected after the fix below (and no homing/heating
   the filament every time. No grip → ChangeError (pause in a print) instead of printing air.
 - Config on printer: `sync_count: 3` (backup i8_7c.cfg.bak-<ts>).
 
-## 7-colour print with fast swaps (2026-12-29 02:34–03:02, SevenColour_Test_2L_C) ✅
+## 7-color print with fast swaps (2026-12-29 02:34–03:02, SevenColour_Test_2L_C) ✅
 - **7 in-print Nano swaps** (B→C, C→D, D→A, A→B, B→A, A→D, D→C), each **84–90 s**, zero pauses/fallbacks.
 - Print 25.9 min / total 28.2 min (was 40.4 / 42.7 with 6 slow swaps). Purge odometer +18/+19 every swap.
 - Per swap: unload 7.8–8.9 s, load 10.3–11.7 s (sensor after 6.3–8.0 s), sync 3 rounds ~30 s, purge+wipe ~17 s.

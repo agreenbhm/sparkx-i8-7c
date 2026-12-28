@@ -3,8 +3,8 @@
 Status: **draft, not implemented**. Based on bench/hot tests 1–5 (`docs/recon.md`).
 
 ## Goal
-A sliced 7-colour file (`T0`–`T6`) prints unattended:
-- `T0`–`T2` → lanes 1–3 (bare spools), stock behaviour untouched.
+A sliced 7-color file (`T0`–`T6`) prints unattended:
+- `T0`–`T2` → lanes 1–3 (bare spools), stock behavior untouched.
 - `T3`–`T6` → lane 4, Nano slots A–D. Same slot as already on lane 4 → stock `T3` (fast, ~5 s).
   Different slot → **lane-4 changeover** (~4 min), then stock `T3`.
 
@@ -58,20 +58,20 @@ with a clear message; Nano left unclamped; `SEVENC_RESUME_CHANGE` retries from t
 
 ## Slicer (Phase 3, Orca)
 7 filaments; `change_filament_gcode` emits `T{next_extruder}`; flush matrix marks T3–T6 cross-swaps as
-cheap on the prime tower (the chute purge already cleared the colour). Docs: put the 3 most-used colours on T0–T2.
+cheap on the prime tower (the chute purge already cleared the color). Docs: put the 3 most-used colors on T0–T2.
 
 ## Open questions → tests (in order)
 | # | Question | Test |
 |---|---|---|
-| 6a | Can we wrap stock T3 and call it back cleanly (idle + in print)? | deploy wrapper, idle `T3`, then 4-colour print |
+| 6a | Can we wrap stock T3 and call it back cleanly (idle + in print)? | deploy wrapper, idle `T3`, then 4-color print |
 | 6b | `SEVENC_CHANGE` end-to-end while **idle** | A→B→A, 5× |
 | 6c | Is the cut needed mid-print, or does the slicer retraction leave a clean tip? (cut = safer, default on) | inspect tip after `T0` away from lane 4 |
-| 6d | Does stock print-start (filament mapping, prepare-channels purge, self-check) choke on T4–T6 in the file? | slice a 5-colour test with Orca |
-| 6e | Mid-print changeover inside a real print (state save/restore, Z-hop, prime tower) | small 5-colour print |
+| 6d | Does stock print-start (filament mapping, prepare-channels purge, self-check) choke on T4–T6 in the file? | slice a 5-color test with Orca |
+| 6e | Mid-print changeover inside a real print (state save/restore, Z-hop, prime tower) | small 5-color print |
 | 6f | Air-print/odometer detection false-positives during the changeover | watch log in 6e |
 
 ## Risks
-- Closed `quad_rack` engine state drift (it believes lane 4 = one PLA colour). Mitigation: keep `T1D`
+- Closed `quad_rack` engine state drift (it believes lane 4 = one PLA color). Mitigation: keep `T1D`
   material data generic; never touch Tn_map.
 - Long changeover (~4 min) → oozing/stringing at chute; mitigation: drop temp to 180 during Nano moves.
 - Creality OTA could rename internals (`box_action`, extDev). Pin tested firmware version in README.

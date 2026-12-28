@@ -4,7 +4,7 @@ Read this before changing code or touching a printer. It applies to Claude Code,
 anything else. (`CLAUDE.md` imports this file.)
 
 ## What this project is
-A **no-flash** Klipper add-on that gives the Creality SPARKX i8 seven colours:
+A **no-flash** Klipper add-on that gives the Creality SPARKX i8 seven colors:
 - lanes 1–3 are bare spools (`T0`–`T2`, stock),
 - lane 4 is fed by a CFS Nano through a 4-to-1 hub (`T3`–`T6` = Nano slots A–D).
 
@@ -72,7 +72,7 @@ ssh root@<printer> 'rm -rf /usr/share/klipper/klippy/extras/__pycache__/i8_7c*; 
 - Hardware tests: idle first, hotend cold where possible, then hot idle, then a short print. Log results with
   timings in `docs/recon.md` (date, what ran, what happened, the fix).
 - Keep `i8_7c.py` importable on Python 3.9 and free of extra dependencies.
-- Klipper extras are GPL-3.0. Keep the licence header.
+- Klipper extras are GPL-3.0. Keep the license header.
 - Don't invent protocol facts. Mark guesses as *(inferred)* and say how to verify them.
 
 ## Open work (good first tasks)

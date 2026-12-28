@@ -4,7 +4,7 @@ OrcaSlicer has no SPARKX i8 profile yet. These **user presets** build on Orca's 
 **Creality SPARKX i7** system presets (same 260 × 260 × 255 frame and chute) and override everything that differs
 on the i8, taken from Creality Print 7.3's `SPARKX i8 0.4 nozzle` profile:
 
-- the i8 start/end G-code and the i8 colour-change G-code (park at the purge chute, `T[next_extruder]`, flush, wipe);
+- the i8 start/end G-code and the i8 color-change G-code (park at the purge chute, `T[next_extruder]`, flush, wipe);
   no i7-only `M8200` commands,
 - i8 machine limits, retraction-when-cut, and nozzle volume,
 - `0.20mm Standard`: prime tower on (Creality Print's default; turn it off to flush into the chute instead),
@@ -27,11 +27,11 @@ Creality Print currently uses a flush multiplier of **0.13** for the i8. In Orca
 is a per-project setting (default 0.3 = about double the purge): open **Flushing volumes** next to the filament list and
 set **Multiplier = 0.13**. A printer preset cannot set it.
 
-## Colours
-- 4 colours: works on stock firmware, exactly like Creality Print.
-- 5–7 colours: needs the i8-7c Klipper add-on. In Orca, add filaments up to 7. **Filament 1–3 → T0–T2** (lanes 1–3,
+## Colors
+- 4 colors: works on stock firmware, exactly like Creality Print.
+- 5–7 colors: needs the i8-7c Klipper add-on. In Orca, add filaments up to 7. **Filament 1–3 → T0–T2** (lanes 1–3,
   fast swaps). **Filament 4–7 → T3–T6** (CFS Nano slots A–D on lane 4, ~1.5 min per swap between them).
-  Put the colours used on the most layers on filaments 1–3.
+  Put the colors used on the most layers on filaments 1–3.
 
 ## Upload
 Export the G-code and upload it in Fluidd (`http://<printer-ip>:4408` → Jobs). Direct upload from Orca (host type

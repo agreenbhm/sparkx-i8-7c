@@ -1,6 +1,6 @@
-# sparkx-i8-7c: 7 colours on a Creality SPARKX i8
+# sparkx-i8-7c: 7 colors on a Creality SPARKX i8
 
-Print **7 colours** on a stock SPARKX i8. You keep its fast 4-lane switching for your main colours, and **lane 4**
+Print **7 colors** on a stock SPARKX i8. You keep its fast 4-lane switching for your main colors, and **lane 4**
 gets a **Creality CFS Nano** (4 slots) through a 4-to-1 PTFE hub.
 
 ```
@@ -20,7 +20,7 @@ gets a **Creality CFS Nano** (4 slots) through a 4-to-1 PTFE hub.
 - **Mid-print swaps are safe from the stock runout and air-print checks.** Lane 4's sensor and odometer are muted
   only for the duration of a swap.
 
-> **Status: working, early.** Tested on one printer: complete 7-colour prints with 7 Nano swaps each,
+> **Status: working, early.** Tested on one printer: complete 7-color prints with 7 Nano swaps each,
 > no pauses. Expect rough edges. Read [Safety](#safety) before plugging anything in.
 
 ## Tested with
@@ -28,7 +28,7 @@ gets a **Creality CFS Nano** (4 slots) through a 4-to-1 PTFE hub.
 |---|---|
 | SPARKX i8 firmware | 2.0.1.8.1 (Klipper fork `09faed31`) |
 | CFS Nano firmware | 1.5.4 (the version bundled with this i8 firmware) |
-| Slicers | Creality Print 7.x (4 colours, and the generated 7-colour test files). OrcaSlicer presets: first test pending |
+| Slicers | Creality Print 7.x (4 colors, and the generated 7-color test files). OrcaSlicer presets: first test pending |
 
 A Creality OTA update may change any of this. See [After a Creality update](#after-a-creality-update).
 
@@ -37,9 +37,9 @@ A Creality OTA update may change any of this. See [After a Creality update](#aft
 |---|---|
 | Lanes 1–3 ↔ anything | stock, ~2 s plus the slicer's purge |
 | Nano slot ↔ Nano slot (warm, mid-print) | **84–90 s**: cut and moves ~20 s, unload ~8 s, load ~11 s, sync ~30 s, purge and wipe ~17 s |
-| 2-layer 7-colour test plate, 12 changes, 7 of them Nano swaps | 25.9 min |
+| 2-layer 7-color test plate, 12 changes, 7 of them Nano swaps | 25.9 min |
 
-**Rule of thumb:** put the colours used on the most layers in lanes 1–3, and the accent colours in the Nano.
+**Rule of thumb:** put the colors used on the most layers in lanes 1–3, and the accent colors in the Nano.
 
 ## Hardware
 - SPARKX i8, stock firmware.
@@ -84,7 +84,7 @@ with the new version before printing.
 - **OrcaSlicer:** use the presets in [`slicer/orca/`](slicer/orca/README.md) (Orca has no i8 profile yet). Add up to 7
   filaments: filaments 1–3 → lanes 1–3, filaments 4–7 → Nano A–D. Set the flushing-volume multiplier to the
   Creality Print value (0.13).
-- **Creality Print:** stays limited to 4 colours (T0–T3). It still works with the add-on installed: `T3` loads
+- **Creality Print:** stays limited to 4 colors (T0–T3). It still works with the add-on installed: `T3` loads
   whichever Nano slot `slot_t3` maps to.
 - The prime tower works normally. The add-on does its own purge at the chute for Nano swaps, then returns the head to
   where the slicer left it.
@@ -122,7 +122,7 @@ Main settings in `i8_7c.cfg`: `wrap_tools`, `slot_t3`…`slot_t6` (tool → slot
   do: [`docs/porting-cfs-lite.md`](docs/porting-cfs-lite.md) is a brief written for you (and your AI assistant).
 - **CFS (original):** needs an external buffer, extra wiring and power, and it uses bus addresses the stock
   firmware auto-claims.
-- **SPARKX i7:** the Nano *is* the i7's whole 4-colour system, through one input. There's no spare lane to multiplex.
+- **SPARKX i7:** the Nano *is* the i7's whole 4-color system, through one input. There's no spare lane to multiplex.
 
 ## How it works
 See [`docs/phase2-design.md`](docs/phase2-design.md) for the design, [`docs/recon.md`](docs/recon.md) for the full

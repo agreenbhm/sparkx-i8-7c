@@ -5,7 +5,7 @@
     "name": "SPARKX i8 0.4 nozzle (i8-7c)",
     "printer_settings_id": "SPARKX i8 0.4 nozzle (i8-7c)",
     "version": "2.3.0.0",
-    "printer_notes": "Creality SPARKX i8 (stock 4-lane) settings from Creality Print 7.3 'SPARKX i8 0.4 nozzle'. Works for 4 colours on stock firmware and for 5-7 colours with the i8-7c Klipper add-on (filaments 4-7 = Nano slots A-D on lane 4).",
+    "printer_notes": "Creality SPARKX i8 (stock 4-lane) settings from Creality Print 7.3 'SPARKX i8 0.4 nozzle'. Works for 4 colors on stock firmware and for 5-7 colors with the i8-7c Klipper add-on (filaments 4-7 = Nano slots A-D on lane 4).",
     "host_type": "octoprint",
     "machine_start_gcode": "M140 S0\nM104 S0 \nSET_PRESSURE_ADVANCE OFFSET_TIME=0.011\nSTART_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single]\nT[initial_no_support_extruder]\nM104 S[nozzle_temperature_initial_layer]\nM83\nG1 Y-2 F12000\nG1 X150 F30000\nG1 Z0.2 F600\nG1 X120 Y-2 E15 F{filament_max_volumetric_speed[initial_extruder]/0.3*60*0.1}\nG1 X115 E.3742  F{outer_wall_volumetric_speed/(0.3*0.5)/4*60}\nG1 X110 E.3742  F{outer_wall_volumetric_speed/(0.3*0.5)*60}\nG1 X105 E.3742  F{outer_wall_volumetric_speed/(0.3*0.5)/4*60}\nG1 X100 E.3742  F{outer_wall_volumetric_speed/(0.3*0.5)*60}\nG1 X95 E.3742  F{outer_wall_volumetric_speed/(0.3*0.5)/4*60}\nG91\nG1 X-1 Z-0.3\nG1 X-4\nG92 E0",
     "machine_end_gcode": "G1 E-1 F1800; retract\nG0 Z{max_layer_z + 2} F1800\nSET_VELOCITY_LIMIT ACCEL=10000 ACCEL_TO_DECEL=10000\nG0 X266 F30000\nG1 E-2 F1800; retract\nG92 E0 ; zero the extruder\nM140 S0\nM104 S0\nG1 Y270 F8000\nG0 X266 F30000\nG0 X277 F2400\nM106 S200\nG4 P10000\nM400\nG0 X266 F2400 \nEND_PRINT",
