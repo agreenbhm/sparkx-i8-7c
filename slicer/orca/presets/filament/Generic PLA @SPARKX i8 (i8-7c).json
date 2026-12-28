@@ -1,0 +1,13 @@
+{
+    "type": "filament",
+    "from": "User",
+    "inherits": "Generic PLA @SPARKX i7-all",
+    "name": "Generic PLA @SPARKX i8 (i8-7c)",
+    "filament_settings_id": [
+        "Generic PLA @SPARKX i8 (i8-7c)"
+    ],
+    "version": "2.3.0.0",
+    "compatible_printers": [
+        "SPARKX i8 0.4 nozzle (i8-7c)"
+    ]
+}

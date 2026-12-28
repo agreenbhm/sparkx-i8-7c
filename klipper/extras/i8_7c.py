@@ -1,0 +1,893 @@
+# i8_7c.py - 7-colour support for the Creality SPARKX i8 using a CFS Nano
+#
+# Lanes 1-3: bare spools (T0-T2, stock).  Lane 4: CFS Nano slots A-D
+# through a 4-to-1 hub (T3-T6).  Switching between Nano slots runs a
+# lane-4 changeover: cut/retract, Nano unload old slot, Nano load new slot,
+# synchronised extruder+Nano load, purge at the chute.
+#
+# No firmware flashing, no changes to Creality files: drives the Nano via
+# Creality's own extDev primitives and stock G-code commands.  Never sends
+# address-set (0xA0) or loader (0x0B) frames.
+#
+# Command names must not contain digits (Klipper splits the name at the
+# first digit: "SEVENC_LANE4_X" -> "SEVENC_LANE"), hence SEVENC_ and no digits.
+#
+# Copyright (C) 2026  sparkx-i8-7c contributors
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import json
+import logging
+import os
+
+from .extDev import ExternDevMgr, EXT_DEV_NANO, gChn_map
+
+SLOTS = ('A', 'B', 'C', 'D')
+NANO_ADDR = 0x35
+CMD_RETRUDE_PROCESS = b'\x11'
+CMD_FILAMENT_PRELOAD = b'\x0D'
+CMD_EXTRUDE_PROCESS = b'\x10'
+UNCLAMP_TIMEOUT = 5
+RES_OK = 0x00
+RESULTS = {0x00: 'OK', 0x03: 'TIMEOUT_0x03', 0x0A: 'EXTRUDE_ERR6',
+           0x0E: 'EXTRUDE_ERR9', 0xFF: 'NO_RESPONSE'}
+LANE4_TNN = 'T1D'
+
+
+class ChangeError(Exception):
+    pass
+
+
+class I8SevenColour:
+    def __init__(self, config):
+        self.printer = config.get_printer()
+        self.reactor = self.printer.get_reactor()
+        self.name = config.get_name()
+        # --- configuration -------------------------------------------
+        self.sensor_name = config.get(
+            'lane_sensor', 'filament_switch_sensor filament_sensor_4')
+        self.sensor_short = self.sensor_name.split()[-1]
+        self.tool_map = {}
+        for i, tool in enumerate(('T3', 'T4', 'T5', 'T6')):
+            slot = config.get('slot_' + tool.lower(), SLOTS[i]).strip().upper()
+            if slot not in SLOTS:
+                raise config.error("%s: slot for %s must be A-D" % (self.name, tool))
+            self.tool_map[tool] = slot
+        self.wrap_tools = config.getboolean('wrap_tools', False)
+        self.auto_disable = config.getboolean('auto_disable_box_print', True)
+        self.rate = config.getfloat('nano_rate', 2.8, above=0.5)
+        self.load_max = config.getint('load_max_mm', 600, minval=100, maxval=1000)
+        self.load_fast_until = config.getint('load_fast_until_mm', 240, minval=0)
+        self.load_past_sensor = config.getint('load_past_sensor_mm', 40,
+                                              minval=0, maxval=80)
+        self.park_extra = config.getint('park_behind_mm', 120, minval=40, maxval=300)
+        # fast Nano moves (straight feed 0x10/00 + stop 0x10/02, fast
+        # retract 0x11/len); False = slow 0x10/05 + 0x1F only
+        self.fast_moves = config.getboolean('fast_moves', True)
+        self.fast_load_timeout = config.getfloat('fast_load_timeout', 20.,
+                                                 minval=3., maxval=40.)
+        # straight-feed speed once moving (bench: ~33 mm/s incl. ~1 s spin-up)
+        self.fast_rate = config.getfloat('fast_rate', 30., minval=5., maxval=60.)
+        # measuring-wheel distance checks (each read can take ~6 s on a busy bus)
+        self.verify_wheel = config.getboolean('verify_wheel', False)
+        # lane-4 odometer pulses required during the purge (0 = no check)
+        self.min_purge_pulses = config.getint('min_purge_pulses', 2, minval=0)
+        # retract that clears the lane-4 sensor from the lane drive (measured 40)
+        self.unload_clear_mm = config.getint('unload_clear_mm', 40, minval=20,
+                                             maxval=120)
+        self.sync_count = config.getint('sync_count', 6, minval=1, maxval=12)
+        self.sync_e = config.getfloat('sync_e_mm', 13., minval=1., maxval=20.)
+        self.sync_box = config.getint('sync_nano_mm', 14, minval=5, maxval=30)
+        self.purge_mm = config.getfloat('purge_mm', 60., minval=0., maxval=300.)
+        self.purge_speed = config.getfloat('purge_speed', 240., above=0.)
+        self.cut_retract = config.getfloat('cut_retract_mm', 50., minval=0., maxval=100.)
+        self.default_temp = config.getfloat('default_temp', 220., minval=180., maxval=300.)
+        self.z_hop = config.getfloat('z_hop', 2., minval=0., maxval=10.)
+        self.travel_speed = config.getfloat('travel_speed', 12000., above=0.)
+        # default: stock purge position from [box] extrude_pos_x / extrude_pos_y
+        self.chute_x = config.getfloat('chute_x', None)
+        self.odometer_name = config.get('lane4_odometer', 'position_4')
+        self.odo_was_enabled = None
+        self.change_started_printing = False
+        self.chute_y = config.getfloat('chute_y', None)
+        cfg_dir = os.path.dirname(self.printer.get_start_args()['config_file'])
+        self.state_path = config.get('state_file',
+                                     os.path.join(cfg_dir, 'i8_7c_state.json'))
+        # --- runtime ---------------------------------------------------
+        self.mgr = ExternDevMgr(config)
+        self.lane4_slot = self._load_state()
+        self.orig_tools = {}
+        self.in_change = False
+        self.gcode = self.printer.lookup_object('gcode')
+        self.printer.register_event_handler('klippy:ready', self._handle_ready)
+        for cmd, fn, desc in (
+                ('SEVENC_STATUS', self.cmd_STATUS, "i8-7c: show lane-4 / Nano state"),
+                ('SEVENC_SET_SLOT', self.cmd_SET_SLOT,
+                 "i8-7c: record which Nano slot is on lane 4 (SLOT=A-D|NONE)"),
+                ('SEVENC_CHANGE', self.cmd_LANE4_CHANGE,
+                 "i8-7c: change lane 4 to Nano SLOT=A-D"),
+                ('SEVENC_NANO_UNLOAD', self.cmd_NANO_UNLOAD,
+                 "i8-7c: park SLOT behind the hub"),
+                ('SEVENC_NANO_LOAD', self.cmd_NANO_LOAD,
+                 "i8-7c: feed SLOT to the lane-4 sensor"),
+                ('SEVENC_NANO_STOP', self.cmd_NANO_STOP,
+                 "i8-7c: stop + unclamp SLOT"),
+                ('SEVENC_BENCH_FEED', self.cmd_BENCH_FEED,
+                 "i8-7c bench: Nano continuous feed SLOT for SECONDS, "
+                 "report wheel distance"),
+                ('SEVENC_BENCH_RETRACT', self.cmd_BENCH_RETRACT,
+                 "i8-7c bench: Nano fast retract SLOT MM, report wheel "
+                 "distance/time"),
+                ('SEVENC_ENGAGE', self.cmd_ENGAGE,
+                 "i8-7c: pull the lane-4 slot (at the lane drive) into the "
+                 "nozzle: sync load + purge [SLOT=A-D]")):
+            self.gcode.register_command(cmd, fn, desc=desc)
+
+    # ------------------------------------------------------------------
+    # startup
+    # ------------------------------------------------------------------
+    def _handle_ready(self):
+        if self.auto_disable:
+            self.reactor.register_timer(self._box_print_timer,
+                                        self.reactor.monotonic() + 10.)
+        # make sure auto-preload is on after any interrupted changeover
+        self.reactor.register_timer(self._startup_preload,
+                                    self.reactor.monotonic() + 20.)
+        if self.wrap_tools:
+            for tool in ('T3', 'T4', 'T5', 'T6'):
+                self.orig_tools[tool] = self.gcode.register_command(tool, None)
+                self.gcode.register_command(
+                    tool, (lambda gcmd, t=tool: self._cmd_tool(t, gcmd)))
+            logging.info("i8_7c: wrapped T3-T6 (originals: %s)",
+                         {k: v is not None for k, v in self.orig_tools.items()})
+
+    def _startup_preload(self, eventtime):
+        if self._nano_ok():
+            self._preload(True)
+            return self.reactor.NEVER
+        return eventtime + 10.
+
+    def _box_print_timer(self, eventtime):
+        # Stock firmware enables "box print" on every Nano attach, which
+        # breaks the quad_rack print-start material lookup.  Keep it off.
+        try:
+            if not self._printing(eventtime) and not self.in_change:
+                box = self.printer.lookup_object('box', None)
+                bs = box.box_action.box_state if box is not None else None
+                if (bs is not None and bs.Tn_data.get('state') == 'connect'
+                        and str(bs.Tn_data.get('enable', 0)) == '1'):
+                    logging.info("i8_7c: disabling box print after Nano attach")
+                    self.gcode.run_script("BOX_ENABLE_CFS_PRINT ENABLE=0")
+        except Exception:
+            logging.exception("i8_7c: box print auto-disable failed")
+        return eventtime + 5.
+
+    # ------------------------------------------------------------------
+    # state
+    # ------------------------------------------------------------------
+    def _load_state(self):
+        try:
+            with open(self.state_path) as f:
+                slot = json.load(f).get('lane4_slot')
+            return slot if slot in SLOTS else None
+        except Exception:
+            return None
+
+    def _save_state(self):
+        tmp = self.state_path + '.tmp'
+        try:
+            with open(tmp, 'w') as f:
+                json.dump({'lane4_slot': self.lane4_slot}, f)
+            os.rename(tmp, self.state_path)
+        except Exception:
+            logging.exception("i8_7c: saving state failed")
+
+    def get_status(self, eventtime):
+        return {'lane4_slot': self.lane4_slot or 'none',
+                'in_change': self.in_change,
+                'tools_wrapped': bool(self.orig_tools)}
+
+    # ------------------------------------------------------------------
+    # helpers
+    # ------------------------------------------------------------------
+    def _printing(self, eventtime=None):
+        ps = self.printer.lookup_object('print_stats')
+        st = ps.get_status(eventtime or self.reactor.monotonic()).get('state')
+        return st in ('printing', 'paused')
+
+    def _print_state(self):
+        ps = self.printer.lookup_object('print_stats')
+        return ps.get_status(self.reactor.monotonic()).get('state')
+
+    def _check_abort(self):
+        # A pause/cancel from stock code (runout, air-print, user) under a
+        # running change: stop at once instead of carrying on with a nozzle
+        # that the pause is cooling down.
+        if self.change_started_printing and self._print_state() != 'printing':
+            raise ChangeError("print %s during lane-4 change"
+                              % (self._print_state(),))
+
+    def _odometer(self):
+        return self.printer.lookup_object(
+            'filament_odometer ' + self.odometer_name, None)
+
+    def _mute_lane4(self):
+        # Stock T3 (lane-4 select) re-arms runout pause and the air-print
+        # odometer while printing; our Nano moves make both fire.  Disable
+        # them after every select, for the rest of the change.
+        self._run("SET_FILAMENT_SENSOR SENSOR=%s ENABLE=0" % (self.sensor_short,))
+        odo = self._odometer()
+        if odo is not None and getattr(odo, 'enabled', False):
+            if self.odo_was_enabled is None:
+                self.odo_was_enabled = True
+            odo.set_enabled(False)
+
+    def _unmute_lane4(self):
+        odo = self._odometer()
+        if odo is not None and self.odo_was_enabled:
+            odo.set_enabled(True)
+        self.odo_was_enabled = None
+        self._run("SET_FILAMENT_SENSOR SENSOR=%s ENABLE=1" % (self.sensor_short,))
+
+    def _sensor(self):
+        sens = self.printer.lookup_object(self.sensor_name)
+        return bool(sens.get_status(self.reactor.monotonic())
+                    .get('filament_detected'))
+
+    def _nano_ok(self):
+        box = self.printer.lookup_object('box', None)
+        if box is None:
+            return False
+        try:
+            st = box.get_status(self.reactor.monotonic())
+        except Exception:
+            return False
+        return st.get('type') == 'CFS-Nano' and st.get('state') == 'connect'
+
+    def _current_tnn(self):
+        qr = self.printer.lookup_object('quad_rack', None)
+        if qr is None:
+            return None
+        return qr.get_status(self.reactor.monotonic()).get('current_tnn')
+
+    def _res(self, code):
+        return RESULTS.get(code, 'ERR_0x%02X' % (code,))
+
+    def _wait(self, mm):
+        self.reactor.pause(self.reactor.monotonic() + mm / self.rate + 1.0)
+
+    def _set_idle(self):
+        box = self.printer.lookup_object('box', None)
+        try:
+            box.box_action.communication_set_box_mode(NANO_ADDR, "IDLE",
+                                                       get_info=False)
+        except Exception:
+            logging.exception("i8_7c: set IDLE failed")
+
+    def _unclamp(self, slot):
+        # Same frame as extDev.unclamp_filament but with a short timeout.
+        self._set_idle()
+        resp = self.mgr._msg_fd.send_data(
+            bytes([NANO_ADDR]), CMD_RETRUDE_PROCESS, UNCLAMP_TIMEOUT,
+            retry_cnt=1, data=gChn_map[slot] + b'\x02', debug=True)
+        return self.mgr.resp_handle(resp)
+
+    def _stop(self, slot):
+        # extDev.stop_extrude uses a 150 s timeout and the Nano does not answer
+        # it after a stalled extrude -> the changeover hung 155 s.  Same frame
+        # (0x11, chn, stage 2), short timeout, IDLE first.
+        self._set_idle()
+        resp = self.mgr._msg_fd.send_data(
+            bytes([NANO_ADDR]), CMD_RETRUDE_PROCESS, UNCLAMP_TIMEOUT,
+            retry_cnt=1, data=gChn_map[slot] + b'\x02')
+        return self.mgr.resp_handle(resp)
+
+    def _chute_pos(self):
+        # Stock colour-change purge position: [box] extrude_pos_x/y (277,130).
+        if self.chute_x is not None and self.chute_y is not None:
+            return self.chute_x, self.chute_y
+        settings = self.printer.lookup_object('configfile').get_status(
+            self.reactor.monotonic()).get('settings', {})
+        box = settings.get('box', {})
+        return (float(box.get('extrude_pos_x', 277.)),
+                float(box.get('extrude_pos_y', 130.)))
+
+    def _box_mode(self):
+        # '0' IDLE, '1' PRELOADING, '2' PRINTING, ... (box_cfs_nano mode map)
+        box = self.printer.lookup_object('box', None)
+        try:
+            box.box_action.communication_get_box_state(NANO_ADDR)
+            return str(box.box_action.box_state.get_box_mode(NANO_ADDR))
+        except Exception:
+            logging.exception("i8_7c: reading Nano mode failed")
+            return None
+
+    def _wait_not_preloading(self, timeout=30.):
+        # Same idea as box_cfs_nano.wait_box_preloading.
+        end = self.reactor.monotonic() + timeout
+        while self._box_mode() == '1':
+            if self.reactor.monotonic() > end:
+                raise ChangeError("Nano stuck in PRELOADING mode")
+            self.reactor.pause(self.reactor.monotonic() + 2.)
+
+    def _preload(self, enable):
+        # A spool inserted mid-changeover makes the Nano auto-preload, and
+        # while preloading it rejects every command (0x03/0x01).  Keep
+        # auto-preload off while we move filament.
+        try:
+            # same frame as extDev.filament_ctrl (0x0D, all channels 0x0F,
+            # 0x01 enable / 0x00 disable) but with a short timeout
+            resp = self.mgr._msg_fd.send_data(
+                bytes([NANO_ADDR]), CMD_FILAMENT_PRELOAD, UNCLAMP_TIMEOUT,
+                retry_cnt=1, data=b'\x0f' + (b'\x01' if enable else b'\x00'),
+                debug=True)
+            r = self.mgr.resp_handle(resp)
+            logging.info("i8_7c: Nano auto-preload %s -> %s",
+                         'on' if enable else 'off', self._res(r))
+        except Exception:
+            logging.exception("i8_7c: preload control failed")
+
+    def _feed(self, slot, mm):
+        # Returns the Nano result.  A rejection that comes back immediately is
+        # not a stall: wait out any preloading and retry (max 3x).
+        for attempt in range(3):
+            t0 = self.reactor.monotonic()
+            r = self.mgr.extrude_filament_slow(EXT_DEV_NANO, slot, mm)
+            quick = self.reactor.monotonic() - t0 < 3.
+            if r == RES_OK or not quick:
+                return r
+            logging.warning("i8_7c: feed %s %dmm rejected (%s) mode=%s, retry",
+                            slot, mm, self._res(r), self._box_mode())
+            self._wait_not_preloading()
+            self._set_idle()
+        raise ChangeError("slot %s: Nano rejects feed (%s)" % (slot, self._res(r)))
+
+    def _retract(self, slot, mm):
+        for attempt in range(3):
+            r = self.mgr.retrude_filament_slow(EXT_DEV_NANO, slot, mm)
+            if r == RES_OK:
+                self._wait(mm)
+                return r
+            logging.warning("i8_7c: retract %s %dmm rejected (%s) mode=%s, retry",
+                            slot, mm, self._res(r), self._box_mode())
+            self._wait_not_preloading()
+            self._set_idle()
+        raise ChangeError("slot %s: Nano rejects retract (%s)" % (slot, self._res(r)))
+
+    def _run(self, script):
+        self.gcode.run_script_from_command(script)
+
+    def _select_lane4(self):
+        orig = self.orig_tools.get('T3')
+        if orig is None:
+            self._run("T3")
+        else:
+            orig(self.gcode.create_gcode_command("T3", "T3", {}))
+        if self.in_change:
+            self._mute_lane4()
+            self._check_abort()
+        if self._current_tnn() != LANE4_TNN:
+            raise ChangeError("selector did not reach lane 4 (now %s)"
+                              % (self._current_tnn(),))
+
+    # ------------------------------------------------------------------
+    # Nano motion primitives (raise ChangeError on failure)
+    # ------------------------------------------------------------------
+    def nano_unload(self, slot):
+        if self.fast_moves:
+            return self._nano_unload_fast(slot)
+        return self._nano_unload_slow(slot)
+
+    def nano_load(self, slot):
+        if self.fast_moves:
+            return self._nano_load_fast(slot)
+        return self._nano_load_slow(slot)
+
+    def _wheel_safe(self, slot):
+        if not self.verify_wheel:
+            return None
+        try:
+            return self._wheel(slot)
+        except Exception:
+            logging.exception("i8_7c: wheel read failed")
+            return None
+
+    def _nano_unload_fast(self, slot):
+        """One fast retract of clear + park (each Nano frame costs 2-5 s on
+        the shared bus), then 20 mm top-ups while the lane-4 sensor still
+        sees filament; distance optionally checked with the wheel."""
+        t0 = self.reactor.monotonic()
+        w0 = self._wheel_safe(slot)
+        first = min(255, self.unload_clear_mm + self.park_extra)
+        self._set_idle()
+        r = self._retract_fast(slot, first, idle=False)
+        if r != RES_OK:
+            # the move may still have run: let the sensor decide (top-ups
+            # below; they error out at load_max if nothing moves)
+            logging.warning("i8_7c: fast retract %s %d mm -> %s, checking "
+                            "sensor", slot, first, self._res(r))
+        self.reactor.pause(self.reactor.monotonic() + 0.5)
+        pulled, extra_steps = first, 0
+        while self._sensor():
+            self._check_abort()
+            if pulled >= self.load_max:
+                raise ChangeError("slot %s: sensor still detects after %d mm "
+                                  "retract" % (slot, pulled))
+            self._retract_fast(slot, 20, idle=False)
+            self.reactor.pause(self.reactor.monotonic() + 1.0)
+            pulled += 20
+            extra_steps += 1
+        if extra_steps:
+            # cleared late: still park the full distance behind the hub
+            self._retract_fast(slot, self.park_extra, idle=False)
+            self.reactor.pause(self.reactor.monotonic()
+                               + self.park_extra / 40. + 0.5)
+            pulled += self.park_extra
+        self._set_idle()
+        self._unclamp(slot)
+        w1 = self._wheel_safe(slot)
+        moved = (w0 - w1) if (w0 is not None and w1 is not None) else None
+        logging.info("i8_7c: fast unload %s total=%d (+%d top-ups) wheel=%s "
+                     "in %.1f s", slot, pulled, extra_steps,
+                     "%.0f" % moved if moved is not None else "?",
+                     self.reactor.monotonic() - t0)
+        if moved is not None and moved < 0.6 * pulled:
+            raise ChangeError("slot %s: retract only moved %.0f of %d mm "
+                              "(snag?)" % (slot, moved, pulled))
+        return pulled - self.park_extra, pulled
+
+    def _nano_load_fast(self, slot):
+        """Straight feed until the lane-4 sensor triggers, keep going for
+        load_past_sensor mm (timed at fast_rate), then stop."""
+        if self._sensor():
+            raise ChangeError("lane-4 sensor already detects filament")
+        t0 = self.reactor.monotonic()
+        w0 = self._wheel_safe(slot)
+        self._set_idle()
+        r = self._feed_straight(slot)
+        if r != RES_OK:
+            logging.warning("i8_7c: straight feed %s -> %s, slow fallback",
+                            slot, self._res(r))
+            return self._nano_load_slow(slot)
+        start = self.reactor.monotonic()
+        hit = False
+        try:
+            while self.reactor.monotonic() - start < self.fast_load_timeout:
+                if self._sensor():
+                    hit = True
+                    break
+                self._check_abort()
+                self.reactor.pause(self.reactor.monotonic() + 0.05)
+        finally:
+            if hit and self.load_past_sensor:
+                # keep the straight feed running for the last stretch to the
+                # lane drive (replaces ~15 s of slow feed)
+                self.reactor.pause(self.reactor.monotonic()
+                                   + self.load_past_sensor / self.fast_rate)
+            rs = self._stop_straight(slot)
+            if rs != RES_OK:
+                logging.warning("i8_7c: straight stop %s, fallback stop",
+                                self._res(rs))
+                self._stop(slot)
+        t_feed = self.reactor.monotonic() - start
+        if not hit:
+            # slow, stall-tolerant feed for the rest (jam -> clear error)
+            logging.warning("i8_7c: fast load %s: no sensor after %.1f s, "
+                            "slow fallback", slot, t_feed)
+            self._set_idle()
+            return self._nano_load_slow(slot)
+        extra = self.load_past_sensor
+        self._set_idle()
+        self._unclamp(slot)
+        w1 = self._wheel_safe(slot)
+        fed = (w1 - w0) if (w0 is not None and w1 is not None) else -1
+        logging.info("i8_7c: fast load %s sensor after %.1f s, wheel %.0f mm "
+                     "(incl +%d), total %.1f s", slot, t_feed, fed, extra,
+                     self.reactor.monotonic() - t0)
+        return fed
+
+    def _nano_unload_slow(self, slot):
+        """Retract until lane-4 sensor clears, then park_extra mm more."""
+        pulled = 0
+        while self._sensor():
+            self._check_abort()
+            if pulled >= self.load_max:
+                raise ChangeError("slot %s: sensor still detects after %d mm "
+                                  "retract" % (slot, pulled))
+            self._retract(slot, 20)
+            pulled += 20
+        cleared = pulled
+        left = self.park_extra
+        while left > 0:
+            step = min(40, left)
+            self._retract(slot, step)
+            pulled += step
+            left -= step
+        self._unclamp(slot)
+        logging.info("i8_7c: unload %s cleared=%d total=%d", slot, cleared, pulled)
+        return cleared, pulled
+
+    def _nano_load_slow(self, slot):
+        """Feed in steps until lane-4 sensor triggers, then load_past_sensor."""
+        if self._sensor():
+            raise ChangeError("lane-4 sensor already detects filament")
+        fed = 0
+        while True:
+            self._check_abort()
+            if fed >= self.load_max:
+                self._unclamp(slot)
+                raise ChangeError("slot %s: sensor not triggered after %d mm "
+                                  "(jam at hub?)" % (slot, fed))
+            step = 30 if fed < self.load_fast_until else 10
+            r = self._feed(slot, step)
+            fed += step
+            if self._sensor():
+                break
+            if r not in (RES_OK, 0x03):
+                self._unclamp(slot)
+                raise ChangeError("slot %s: Nano feed error %s at %d mm"
+                                  % (slot, self._res(r), fed))
+        extra = self.load_past_sensor
+        if extra:
+            # pushes up to the lane drive; 0x03 (stall at contact) is expected
+            self._feed(slot, extra)
+        self._stop(slot)
+        self._unclamp(slot)
+        logging.info("i8_7c: load %s fed=%d (+%d)", slot, fed, extra)
+        return fed
+
+    def sync_load(self, slot):
+        """Extruder and Nano push together (Creality sync pattern)."""
+        res = []
+        for _ in range(self.sync_count):
+            self._check_abort()
+            self._run("M400\nG91\nG0 E%.2f F180\nG90" % (self.sync_e,))
+            r = self._feed(slot, self.sync_box)
+            self._run("M400")
+            self._stop(slot)
+            res.append(r)
+        self._unclamp(slot)
+        logging.info("i8_7c: sync load %s %s", slot, [self._res(r) for r in res])
+        if all(r not in (RES_OK, 0x03) for r in res):
+            raise ChangeError("slot %s: sync load failed %s"
+                              % (slot, [self._res(r) for r in res]))
+
+    # ------------------------------------------------------------------
+    # lane-4 changeover
+    # ------------------------------------------------------------------
+    def lane4_change(self, slot, gcmd):
+        if not self._nano_ok():
+            raise ChangeError("no connected CFS-Nano")
+        toolhead = self.printer.lookup_object('toolhead')
+        extruder = self.printer.lookup_object('extruder')
+        now = self.reactor.monotonic()
+        target = extruder.get_status(now).get('target', 0.)
+        temp = target if target >= 180. else self.default_temp
+        chute_x, chute_y = self._chute_pos()
+        printing = self._printing()
+        old = self.lane4_slot
+        self.in_change = True
+        self.change_started_printing = self._print_state() == 'printing'
+        homed = toolhead.get_status(now).get('homed_axes', '')
+        if not printing and not all(a in homed for a in 'xyz'):
+            self._run("G28")
+        self._run("SAVE_GCODE_STATE NAME=SEVENC_CHANGE\nM400")
+        start = toolhead.get_position()
+        try:
+            gcmd.respond_info("i8-7c: lane 4 %s -> %s" % (old or '?', slot))
+            if printing and self.z_hop:
+                self._run("G91\nG1 Z%.2f F600\nG90" % (self.z_hop,))
+            # lane-4 sensor goes empty on purpose: mute runout + air-print
+            self._mute_lane4()
+            self._preload(False)
+            # wait (heat, Nano moves) over the chute, never over the bed/part
+            go_chute = ("G90\nG1 X%.2f Y%.2f F%.0f\nM400"
+                        % (chute_x, chute_y, self.travel_speed))
+            self._run(go_chute)
+            self._run("M109 S%.0f" % (temp,))
+            # 1. old filament out of the head: stock cut + retract
+            #    (always: after a restart the selector state does not tell
+            #    us whether lane 4's filament is still in the hot end; if it
+            #    is parked above the cutter the cut closes on nothing)
+            if self._sensor():
+                if old is None:
+                    raise ChangeError("lane 4 holds filament but its slot is "
+                                      "unknown: run SEVENC_SET_SLOT")
+                self._select_lane4()
+                self._run("BOX_MOVE_TO_CUT\nM400")
+                self._run("M83\nG1 E-%.2f F600\nM400" % (self.cut_retract,))
+                self._run(go_chute)
+                # 2. Nano parks the old slot behind the hub
+                self.nano_unload(old)
+            self.lane4_slot = None
+            self._save_state()
+            # 3. new slot up to the lane drive
+            self.nano_load(slot)
+            # 4. select lane 4 and pull it in with the Nano pushing
+            self._run(go_chute)
+            self._select_lane4()
+            self.sync_load(slot)
+            self.lane4_slot = slot
+            self._save_state()
+            # 5. purge + wipe at the chute
+            self._purge_checked(slot)
+            self._run("BOX_NOZZLE_CLEAN\nM400")
+        finally:
+            self.in_change = False
+            self.change_started_printing = False
+            self._preload(True)
+            self._unmute_lane4()
+        # 6. back to where we were (XY at hop height, then Z)
+        if printing:
+            self._run("G90\nG1 X%.3f Y%.3f F%.0f\nG1 Z%.3f F600"
+                      % (start[0], start[1], self.travel_speed, start[2]))
+        self._run("RESTORE_GCODE_STATE NAME=SEVENC_CHANGE")
+        gcmd.respond_info("i8-7c: lane 4 now slot %s" % (slot,))
+
+    def _purge_checked(self, slot):
+        # Purge with the extruder alone; the lane-4 odometer must see the
+        # filament move, else the sync load did not get it gripped.
+        if not self.purge_mm:
+            return
+        odo = self._odometer()
+        p0 = odo.get_pulse_count() if odo is not None else None
+        self._run("M83\nG1 E%.2f F%.0f\nM400"
+                  % (self.purge_mm, self.purge_speed))
+        if p0 is None:
+            return
+        self.reactor.pause(self.reactor.monotonic() + 0.8)  # counter report lag
+        delta = (odo.get_pulse_count() - p0) & 0xffffffff
+        logging.info("i8_7c: purge %s odometer pulses +%d", slot, delta)
+        if delta < self.min_purge_pulses:
+            raise ChangeError("slot %s: extruder did not grab the filament "
+                              "(no lane-4 motion during purge)" % (slot,))
+
+    def lane4_engage(self, slot, gcmd):
+        """Recovery: lane-4 filament sits at the lane drive (after
+        SEVENC_NANO_LOAD or an interrupted change) but the extruder has not
+        pulled it in, so the stock print-start lane check fails (key1302).
+        Select lane 4, sync load, purge."""
+        if not self._nano_ok():
+            raise ChangeError("no connected CFS-Nano")
+        if not self._sensor():
+            raise ChangeError("lane-4 sensor is empty: use SEVENC_CHANGE "
+                              "SLOT=%s" % (slot,))
+        toolhead = self.printer.lookup_object('toolhead')
+        extruder = self.printer.lookup_object('extruder')
+        now = self.reactor.monotonic()
+        target = extruder.get_status(now).get('target', 0.)
+        temp = target if target >= 180. else self.default_temp
+        chute_x, chute_y = self._chute_pos()
+        self.in_change = True
+        self.change_started_printing = False
+        homed = toolhead.get_status(now).get('homed_axes', '')
+        if not all(a in homed for a in 'xyz'):
+            self._run("G28")
+        self._run("SAVE_GCODE_STATE NAME=SEVENC_CHANGE\nM400")
+        try:
+            gcmd.respond_info("i8-7c: engaging lane 4 slot %s" % (slot,))
+            self._mute_lane4()
+            self._preload(False)
+            self._run("G90\nG1 X%.2f Y%.2f F%.0f\nM400"
+                      % (chute_x, chute_y, self.travel_speed))
+            self._run("M109 S%.0f" % (temp,))
+            self._select_lane4()
+            self.sync_load(slot)
+            self.lane4_slot = slot
+            self._save_state()
+            self._purge_checked(slot)
+            self._run("BOX_NOZZLE_CLEAN\nM400")
+        finally:
+            self.in_change = False
+            self._preload(True)
+            self._unmute_lane4()
+        self._run("RESTORE_GCODE_STATE NAME=SEVENC_CHANGE")
+        gcmd.respond_info("i8-7c: lane 4 slot %s engaged" % (slot,))
+
+    def _fail(self, gcmd, err):
+        msg = "i8-7c: lane-4 change failed: %s" % (err,)
+        logging.error(msg)
+        if self._printing():
+            gcmd.respond_info(msg + " -- pausing. Fix, run SEVENC_SET_SLOT if "
+                              "needed, then SEVENC_CHANGE and T3 before RESUME.")
+            self._run("PAUSE")
+            return
+        raise gcmd.error(msg)
+
+    # ------------------------------------------------------------------
+    # T-command wrapper
+    # ------------------------------------------------------------------
+    def _cmd_tool(self, tool, gcmd):
+        slot = self.tool_map[tool]
+        if slot != self.lane4_slot or not self._sensor():
+            try:
+                self.lane4_change(slot, gcmd)
+            except ChangeError as e:
+                self._fail(gcmd, e)
+                return
+        orig = self.orig_tools.get('T3')
+        if orig is not None:
+            orig(self.gcode.create_gcode_command("T3", "T3", {}))
+        else:
+            self._run("T3")
+
+    # ------------------------------------------------------------------
+    # console commands
+    # ------------------------------------------------------------------
+    def _slot_param(self, gcmd, allow_none=False):
+        slot = gcmd.get('SLOT').strip().upper()
+        if allow_none and slot == 'NONE':
+            return None
+        if slot not in SLOTS:
+            raise gcmd.error("SLOT must be A-D" + ("/NONE" if allow_none else ""))
+        return slot
+
+    def _idle_check(self, gcmd):
+        if self._printing():
+            raise gcmd.error("i8-7c: not allowed while printing")
+        if not self._nano_ok():
+            raise gcmd.error("i8-7c: no connected CFS-Nano")
+
+    def cmd_STATUS(self, gcmd):
+        tmap = ' '.join("%s=%s" % (t, s) for t, s in sorted(self.tool_map.items()))
+        gcmd.respond_info(
+            "i8-7c: lane4_slot=%s sensor4=%s nano=%s selector=%s wrapped=%s\n"
+            "  map: %s" % (self.lane4_slot or 'none',
+                           'filament' if self._sensor() else 'empty',
+                           'connected' if self._nano_ok() else 'NOT connected',
+                           self._current_tnn(), bool(self.orig_tools), tmap))
+
+    def cmd_SET_SLOT(self, gcmd):
+        self.lane4_slot = self._slot_param(gcmd, allow_none=True)
+        self._save_state()
+        gcmd.respond_info("i8-7c: lane4_slot=%s" % (self.lane4_slot or 'none',))
+
+    def cmd_LANE4_CHANGE(self, gcmd):
+        slot = self._slot_param(gcmd)
+        try:
+            self.lane4_change(slot, gcmd)
+        except ChangeError as e:
+            self._fail(gcmd, e)
+
+    def cmd_NANO_UNLOAD(self, gcmd):
+        self._idle_check(gcmd)
+        slot = self._slot_param(gcmd)
+        try:
+            cleared, total = self.nano_unload(slot)
+        except ChangeError as e:
+            raise gcmd.error("i8-7c: %s" % (e,))
+        if self.lane4_slot == slot:
+            self.lane4_slot = None
+            self._save_state()
+        gcmd.respond_info("i8-7c: %s parked (sensor clear at %d mm, total %d mm)"
+                          % (slot, cleared, total))
+
+    def cmd_NANO_LOAD(self, gcmd):
+        self._idle_check(gcmd)
+        slot = self._slot_param(gcmd)
+        try:
+            fed = self.nano_load(slot)
+        except ChangeError as e:
+            raise gcmd.error("i8-7c: %s" % (e,))
+        gcmd.respond_info("i8-7c: %s at lane drive (sensor after %d mm); "
+                          "run SEVENC_ENGAGE SLOT=%s to pull it into the nozzle"
+                          % (slot, fed, slot))
+
+    def cmd_ENGAGE(self, gcmd):
+        self._idle_check(gcmd)
+        slot = gcmd.get('SLOT', None)
+        slot = self._slot_param(gcmd) if slot is not None else self.lane4_slot
+        if slot is None:
+            raise gcmd.error("i8-7c: lane-4 slot unknown: give SLOT=A-D")
+        try:
+            self.lane4_engage(slot, gcmd)
+        except ChangeError as e:
+            raise gcmd.error("i8-7c: engage failed: %s" % (e,))
+
+    # ------------------------------------------------------------------
+    # bench: measure the Nano's fast primitives (idle only)
+    # ------------------------------------------------------------------
+    def _wheel(self, slot):
+        # Nano measuring wheel (mm) for the slot, via the stock box action
+        box = self.printer.lookup_object('box')
+        box.box_action.communication_measuring_wheel(NANO_ADDR, "GET")
+        return float(box.box_action.measuring_wheel_list[SLOTS.index(slot)])
+
+    def _send_short(self, cmd, data, timeout=3):
+        resp = self.mgr._msg_fd.send_data(bytes([NANO_ADDR]), cmd, timeout,
+                                          retry_cnt=1, data=data, debug=True)
+        return self.mgr.resp_handle(resp)
+
+    def _feed_straight(self, slot):
+        # extDev.extrude_filament_straight frame (0x10 chn 00 00), short
+        # timeout: continuous feed until stopped (stock load path)
+        self._set_idle()
+        return self._send_short(CMD_EXTRUDE_PROCESS,
+                                gChn_map[slot] + b'\x00\x00')
+
+    def _stop_straight(self, slot):
+        # stock stops a straight feed with communication_extrude_process(
+        # stage=2) = 0x10 chn 02 (no IDLE first: the Nano ignores mode
+        # changes while feeding -> that cost ~7 s of overrun)
+        return self._send_short(CMD_EXTRUDE_PROCESS,
+                                gChn_map[slot] + b'\x02\x00', timeout=2)
+
+    def _retract_fast(self, slot, mm, idle=True):
+        # extDev.retrude_filament frame (0x11 chn len).  The Nano answers a
+        # long move only when it is done: size the timeout to the move, or
+        # the bus layer resends and the duplicate is rejected (0x03).
+        if idle:
+            self._set_idle()
+        mm = max(5, min(255, int(mm)))
+        return self._send_short(CMD_RETRUDE_PROCESS, gChn_map[slot] + bytes([mm]),
+                                timeout=3 + mm / 30.)
+
+    def cmd_BENCH_FEED(self, gcmd):
+        self._idle_check(gcmd)
+        slot = self._slot_param(gcmd)
+        secs = gcmd.get_float('SECONDS', 0.5, minval=0.1, maxval=2.)
+        w0 = self._wheel(slot)
+        sens0 = self._sensor()
+        self._set_idle()
+        t0 = self.reactor.monotonic()
+        r = self._send_short(CMD_EXTRUDE_PROCESS, gChn_map[slot] + b'\x00\x00')
+        t_ack = self.reactor.monotonic() - t0
+        t0 = self.reactor.monotonic()
+        hit = None
+        end = t0 + secs
+        while self.reactor.monotonic() < end:
+            if self._sensor() and not sens0 and hit is None:
+                hit = self.reactor.monotonic() - t0
+                break
+            self.reactor.pause(self.reactor.monotonic() + 0.05)
+        rs = self._stop_straight(slot)
+        t1 = self.reactor.monotonic() - t0
+        if rs != RES_OK:
+            logging.warning("i8_7c: straight stop %s, falling back", self._res(rs))
+            self._stop(slot)
+            t1 = self.reactor.monotonic() - t0
+        self.reactor.pause(self.reactor.monotonic() + 0.5)
+        ru = self._unclamp(slot)
+        w1 = self._wheel(slot)
+        msg = ("i8-7c bench feed %s: start=%s (ack %.2f s) stop=%s unclamp=%s ran %.2f s, "
+               "wheel %.1f -> %.1f (%.1f mm, %.1f mm/s)%s"
+               % (slot, self._res(r), t_ack, self._res(rs), self._res(ru), t1, w0, w1,
+                  w1 - w0, (w1 - w0) / t1 if t1 else 0,
+                  " SENSOR HIT at %.2f s" % hit if hit is not None else ""))
+        logging.info(msg)
+        gcmd.respond_info(msg)
+
+    def cmd_BENCH_RETRACT(self, gcmd):
+        self._idle_check(gcmd)
+        slot = self._slot_param(gcmd)
+        mm = gcmd.get_int('MM', 20, minval=5, maxval=60)
+        w0 = self._wheel(slot)
+        t0 = self.reactor.monotonic()
+        r = self._retract_fast(slot, mm)
+        samples, last, still = [], w0, 0
+        while self.reactor.monotonic() - t0 < 30.:
+            self.reactor.pause(self.reactor.monotonic() + 0.5)
+            w = self._wheel(slot)
+            samples.append(round(w - w0, 1))
+            still = still + 1 if abs(w - last) < 0.2 else 0
+            last = w
+            if still >= 3:
+                break
+        self._set_idle()
+        ru = self._unclamp(slot)
+        moved = [x for x in samples if abs(x - samples[-1]) >= 0.2]
+        t_move = 0.5 * (len(moved) + 1)
+        msg = ("i8-7c bench retract %s %d mm: start=%s unclamp=%s wheel %.1f mm "
+               "in ~%.1f s (~%.1f mm/s) samples=%s"
+               % (slot, mm, self._res(r), self._res(ru), samples[-1] if samples else 0,
+                  t_move, abs(samples[-1]) / t_move if samples else 0, samples))
+        logging.info(msg)
+        gcmd.respond_info(msg)
+
+    def cmd_NANO_STOP(self, gcmd):
+        slot = self._slot_param(gcmd)
+        self._stop(slot)
+        gcmd.respond_info("i8-7c: %s stop, unclamp %s"
+                          % (slot, self._res(self._unclamp(slot))))
+
+
+def load_config(config):
+    return I8SevenColour(config)

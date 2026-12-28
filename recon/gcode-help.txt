@@ -1,0 +1,1187 @@
+!! {"code":"key3", "msg":"Printer is not ready The klippy host software is attempting to connect.  Please retry in a few moments."}
+!! {"code":"key3", "msg":"Printer is not ready The klippy host software is attempting to connect.  Please retry in a few moments."}
+!! {"code":"key3", "msg":"Printer is not ready The klippy host software is attempting to connect.  Please retry in a few moments."}
+// [limit_pos_detect]: config_limit_pos_detect
+!! {"code":"key3", "msg":"Printer is not ready The klippy host software is attempting to connect.  Please retry in a few moments."}
+// Klipper state: Ready
+// Extruder 'extruder' direction set to normal
+// FilamentSelectorOpt ready: position=L2 target=L2 encoding=0x06 error=none
+// Extruder 'extruder' direction set to normal
+// === Selector Blackbox (total=27, received=27) ===
+// #  0  T    62ms  +    1ms  enc=4(100)  pos=-
+// #  1  T    63ms  +  519ms  enc=0(000)  pos=-
+// #  2  T   582ms  +    4ms  enc=4(100)  pos=-
+// #  3  T   586ms  +   52ms  enc=5(101)  pos=L3
+// #  4  
+// filament_selector blackbox CSV: /tmp/fs_20261224_001918.csv
+B:21.4 /55.0 T0:24.0 /175.0
+B:21.5 /55.0 T0:24.1 /175.0
+B:22.1 /55.0 T0:24.1 /175.0
+B:22.8 /55.0 T0:24.7 /175.0
+B:23.4 /55.0 T0:26.1 /175.0
+B:24.6 /55.0 T0:28.4 /175.0
+B:25.3 /55.0 T0:32.7 /175.0
+B:25.9 /55.0 T0:36.6 /175.0
+B:26.7 /55.0 T0:40.9 /175.0
+B:27.2 /55.0 T0:47.1 /175.0
+B:27.8 /55.0 T0:51.6 /175.0
+B:28.6 /55.0 T0:56.1 /175.0
+B:29.2 /55.0 T0:61.9 /175.0
+B:29.8 /55.0 T0:66.1 /175.0
+B:30.5 /55.0 T0:71.4 /175.0
+B:31.2 /55.0 T0:75.3 /175.0
+B:31.8 /55.0 T0:78.9 /175.0
+B:32.5 /55.0 T0:83.7 /175.0
+B:33.0 /55.0 T0:87.1 /175.0
+B:33.6 /55.0 T0:90.4 /175.0
+B:34.2 /55.0 T0:94.7 /175.0
+B:34.7 /55.0 T0:97.8 /175.0
+B:35.2 /55.0 T0:100.8 /175.0
+B:35.8 /55.0 T0:104.6 /175.0
+B:36.4 /55.0 T0:107.5 /175.0
+B:36.8 /55.0 T0:110.2 /175.0
+B:37.4 /55.0 T0:113.9 /175.0
+B:37.8 /55.0 T0:116.6 /175.0
+B:38.2 /55.0 T0:119.2 /175.0
+B:38.8 /55.0 T0:122.7 /175.0
+B:39.1 /55.0 T0:125.2 /175.0
+B:39.6 /55.0 T0:127.7 /175.0
+B:40.0 /55.0 T0:131.0 /175.0
+B:40.4 /55.0 T0:133.5 /175.0
+B:40.9 /55.0 T0:135.9 /175.0
+B:41.3 /55.0 T0:139.1 /175.0
+B:41.7 /55.0 T0:141.5 /175.0
+B:42.2 /55.0 T0:143.8 /175.0
+B:42.5 /55.0 T0:146.9 /175.0
+B:42.8 /55.0 T0:149.2 /175.0
+B:43.2 /55.0 T0:151.4 /175.0
+B:43.5 /55.0 T0:154.4 /175.0
+B:43.8 /55.0 T0:156.6 /175.0
+B:44.2 /55.0 T0:158.7 /175.0
+B:44.5 /55.0 T0:161.6 /175.0
+B:44.8 /55.0 T0:163.7 /175.0
+B:45.1 /55.0 T0:165.8 /175.0
+B:45.4 /55.0 T0:168.4 /175.0
+B:45.7 /55.0 T0:170.1 /175.0
+B:46.0 /55.0 T0:171.4 /175.0
+B:46.3 /55.0 T0:172.5 /175.0
+// x_axes is NULL
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// max_volumetric_speed: 12
+// max_volumetric_speed: 12
+// nozzle_clean clean_velocity :30000.0
+// nozzle_clean clean_velocity :30000.0
+// print prepared
+File opened:makenow-result_PLA_16h23m59s.gcode Size:64277302
+File selected
+// x_axes: xyz
+B:53.6 /55.0 T0:199.8 /220.0
+B:53.7 /55.0 T0:199.7 /220.0
+B:53.8 /55.0 T0:199.9 /220.0
+B:53.8 /55.0 T0:200.7 /220.0
+B:53.9 /55.0 T0:202.1 /220.0
+B:53.9 /55.0 T0:204.6 /220.0
+B:53.9 /55.0 T0:206.7 /220.0
+B:54.0 /55.0 T0:208.9 /220.0
+B:54.0 /55.0 T0:211.8 /220.0
+B:53.9 /55.0 T0:213.9 /220.0
+B:53.9 /55.0 T0:215.8 /220.0
+B:53.9 /55.0 T0:217.8 /220.0
+B:53.9 /55.0 T0:218.8 /220.0
+B:53.9 /55.0 T0:219.3 /220.0
+// power_loss cmd_CX_RESTORE_GCODE_STATE variable_power_loss_z_offset:0.000000
+// power_loss restore logical G-Code Z:23.450000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// action:sd_paused
+// nozzle_clean clean_velocity :30000.0
+// Start delay wait for cooling.
+// DO_COOLING:Start cooling.
+// DO_COOLING:Finish cooling.
+// E&BOARD_FAN STATE OFF
+// CANCEL_PRINT trigger ENABLE_PRESSURE_ADVANCE=1
+// start CANCEL_PRINT
+// end END_PRINT success
+// CANCEL_PRINT success
+// Pressure advance enabled
+// CANCEL_PRINT trigger ENABLE_PRESSURE_ADVANCE=1
+// Selector sweep: enabled=0 range=5.000mm speed=50.000mm/s cycles=3
+// Pressure advance enabled
+// END_PRINT: Saving Z position 100.80
+// E&BOARD_FAN STATE OFF
+// Run Current: 0.60A Hold Current: 0.20A
+// x_axes is NULL
+// Z-IF_HOME: Z is normal (101.47), using standard approach
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// Run Current: 1.18A Hold Current: 1.18A
+// Run Current: 0.80A Hold Current: 0.80A
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// nozzle_clean clean_velocity :30000.0
+// nozzle_clean clean_velocity :30000.0
+// max_volumetric_speed: 12
+// max_volumetric_speed: 12
+// quad_rack skip led effect
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// nozzle_clean clean_velocity :30000.0
+// nozzle_clean clean_velocity :30000.0
+// max_volumetric_speed: 18
+// max_volumetric_speed: 18
+// quad_rack skip led effect
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// nozzle_clean clean_velocity :30000.0
+// nozzle_clean clean_velocity :30000.0
+// max_volumetric_speed: 12
+// max_volumetric_speed: 12
+// quad_rack skip led effect
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// nozzle_clean clean_velocity :30000.0
+// nozzle_clean clean_velocity :30000.0
+// max_volumetric_speed: 12
+// max_volumetric_speed: 12
+// quad_rack skip led effect
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// nozzle_clean clean_velocity :30000.0
+// nozzle_clean clean_velocity :30000.0
+// Unknown command:SMART_FILAMENT_RACK_ENABLE_PRINT
+// quad_rack mapping applied rev=1 T1A:T1A->T1B, T1B:T1B->T1D, T1C:T1C->T1A, T1D:T1D->T1C
+// Unknown command:SMART_FILAMENT_RACK_ENABLE_PRINT
+File opened:Yoshi de pared (4 colors, one plate)_PLA_1h10m14s.gcode Size:3033508
+File selected
+// print prepared 111
+// E&BOARD_FAN STATE ON
+// strain_gauge_apply: 开始平台板检测 (revert=0)
+// strain_gauge_apply: 执行归位 (G28 XYZ) (平台检测)
+// x_axes: xyz
+// [PRES_TIME_CH0_INFO][CFG=0x3C MIN=36388.0339 MAX=36388.1307 DIF=0.0968 AVG=36388.0823]
+// [PRES_DATA_CH0_FTR_WAVE][3601412, 3601266, 3602130, 3602333, 3601682, 3601886, 3602730, 3602878, 3601926, 3601790, 3602404, 3602642, 3601727, 3601559, 3602634, 3602969, 3601895, 3601607, 3602239, 3602791, 3601970, 3601622, 3602395, 3602886, 3602747, 36
+// [PRES_DATA_CH0_INFO][CFG=0x3C MIN=3600840 MAX=3603236 DIF=2396 AVG=3601974]
+// x_park = 132
+// y_park = 132
+// Z-Home Check: current_z=6.01, saved_end_print_z=100.80, threshold=249.00
+// Z is normal, using standard homing lift
+// [TEST_SWAP]PY_VER=78, PRES_VER=71, STEP_VER=71
+// ---Swap Test Success---
+// [PRES_TIME_CH0_INFO][CFG=0x3C MIN=36417.0468 MAX=36417.1436 DIF=0.0968 AVG=36417.0952]
+// [PRES_DATA_CH0_FTR_WAVE][3559909, 3559672, 3559896, 3560442, 3560629, 3560149, 3559680, 3559614, 3559899, 3559996, 3559931, 3559872, 3559954, 3560157, 3560395, 3560222, 3560301, 3560280, 3560151, 3559794, 3559742, 3559857, 3559983, 3559811, 3560105, 35
+// [PRES_DATA_CH0_INFO][CFG=0x3C MIN=3559449 MAX=3560659 DIF=1210 AVG=3560066]
+// [PRES_TIME_CH0_INFO][CFG=0x3C MIN=36419.6585 MAX=36419.7553 DIF=0.0968 AVG=36419.7069]
+// [PRES_DATA_CH0_FTR_WAVE][3561506, 3561301, 3561735, 3562161, 3562224, 3562325, 3562217, 3561762, 3561567, 3561697, 3561603, 3561564, 3561688, 3561533, 3561757, 3562235, 3562085, 3561538, 3561171, 3561350, 3561807, 3562202, 3562155, 3562099, 3562223, 35
+// [PRES_DATA_CH0_INFO][CFG=0x3C MIN=3561171 MAX=3562367 DIF=1196 AVG=3561837]
+// strain_gauge_apply: 喷嘴未达温(当前=105.7 目标=175)，先到安全位再升温擦嘴
+// strain_gauge_apply: 检测开始 移动到安全位置 BOX_MOVE_TO_SAFE_POS
+// strain_gauge_apply: 执行简单擦嘴(升温)...
+// [PRES_TIME_CH0_INFO][CFG=0x3C MIN=36429.3919 MAX=36429.4887 DIF=0.0968 AVG=36429.4403]
+// [PRES_DATA_CH0_FTR_WAVE][3554959, 3555362, 3555749, 3555565, 3555253, 3555808, 3556355, 3555540, 3555264, 3555625, 3555603, 3554778, 3554713, 3555344, 3555505, 3554975, 3554986, 3555679, 3555872, 3555241, 3555495, 3555777, 3555753, 3554752, 3555091, 35
+// [PRES_DATA_CH0_INFO][CFG=0x3C MIN=3554115 MAX=3556393 DIF=2278 AVG=3555225]
+B:51.8 /55.0 T0:104.7 /175.0
+B:51.9 /55.0 T0:103.9 /175.0
+B:52.0 /55.0 T0:103.4 /175.0
+B:52.1 /55.0 T0:103.7 /175.0
+B:52.1 /55.0 T0:105.7 /175.0
+B:52.1 /55.0 T0:108.3 /175.0
+B:52.1 /55.0 T0:111.6 /175.0
+B:52.2 /55.0 T0:116.6 /175.0
+B:52.2 /55.0 T0:120.5 /175.0
+B:52.2 /55.0 T0:124.5 /175.0
+B:52.2 /55.0 T0:129.6 /175.0
+B:52.2 /55.0 T0:133.3 /175.0
+B:52.3 /55.0 T0:137.9 /175.0
+B:52.3 /55.0 T0:141.3 /175.0
+B:52.3 /55.0 T0:144.5 /175.0
+B:52.4 /55.0 T0:148.6 /175.0
+B:52.4 /55.0 T0:151.5 /175.0
+B:52.4 /55.0 T0:154.4 /175.0
+B:52.5 /55.0 T0:158.1 /175.0
+B:52.5 /55.0 T0:160.8 /175.0
+B:52.5 /55.0 T0:163.5 /175.0
+B:52.5 /55.0 T0:166.9 /175.0
+B:52.5 /55.0 T0:169.3 /175.0
+B:52.5 /55.0 T0:171.6 /175.0
+B:52.5 /55.0 T0:174.1 /175.0
+B:52.5 /55.0 T0:175.3 /175.0
+// SIMPLE_NOZ_CLEAR OK
+// strain_gauge_apply: 移动到检测点Z1...
+// strain_gauge_apply: 移动到检测点Z2...
+// strain_gauge_apply: 应力差值=398834.00 (阈值=35000.00)
+// strain_gauge_apply: 检测结果 - 有平台板
+// strain_gauge_apply: 检测结束 移动到安全位置 BOX_MOVE_TO_SAFE_POS
+// x_axes: xyz
+// Extruder 'extruder' direction set to normal
+// 标定完成: t_step=565ms t_step_min=555ms dwell=[71/74/52/47]ms bad_lane=L0
+// === Selector Blackbox (total=23, received=23) ===
+// #  0  T    36ms  +    5ms  enc=1(001)  pos=-
+// #  1  T    41ms  +  519ms  enc=0(000)  pos=-
+// #  2  T   560ms  +    7ms  enc=2(010)  pos=-
+// #  3  T   567ms  +   47ms  enc=3(011)  pos=L4
+// #  4  
+// filament_selector blackbox CSV: /tmp/fs_20261224_102632.csv
+// PID_CHECK initial: 217.54..221.49C, target 220.00C, first overshoot none, stable (ok)
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+B:55.3 /55.0 T0:220.4 /0.0
+B:55.3 /55.0 T0:220.3 /0.0
+B:55.3 /55.0 T0:219.8 /0.0
+B:55.2 /55.0 T0:218.4 /0.0
+B:55.2 /55.0 T0:216.7 /0.0
+B:55.2 /55.0 T0:214.9 /0.0
+B:55.2 /55.0 T0:212.2 /0.0
+B:55.1 /55.0 T0:210.2 /0.0
+B:55.1 /55.0 T0:208.2 /0.0
+B:55.1 /55.0 T0:205.5 /0.0
+B:55.0 /55.0 T0:203.5 /0.0
+B:55.0 /55.0 T0:201.5 /0.0
+B:55.0 /55.0 T0:198.9 /0.0
+B:54.9 /55.0 T0:197.0 /0.0
+B:54.9 /55.0 T0:194.4 /0.0
+B:54.9 /55.0 T0:192.5 /0.0
+B:54.9 /55.0 T0:190.7 /0.0
+B:55.0 /55.0 T0:188.2 /0.0
+B:55.0 /55.0 T0:186.4 /0.0
+// x_axes: xyz
+// [PRES_TIME_CH0_INFO][CFG=0x3C MIN=36669.4124 MAX=36669.5093 DIF=0.0968 AVG=36669.4608]
+// [PRES_DATA_CH0_FTR_WAVE][3524977, 3524768, 3524141, 3523606, 3523883, 3524089, 3523749, 3523979, 3524394, 3524510, 3524175, 3524126, 3524514, 3524733, 3524484, 3524790, 3525203, 3525580, 3525154, 3524974, 3525078, 3525815, 3525547, 3524943, 3524780, 35
+// [PRES_DATA_CH0_INFO][CFG=0x3C MIN=3523606 MAX=3525815 DIF=2209 AVG=3524750]
+// >>>new tri_hold = [8000, 16000, 450]
+// xxxxxxxxx end_pos_diff_pos_x = 1.4232086181539993
+// [TEST_SWAP]PY_VER=78, PRES_VER=71, STEP_VER=71
+// ---Swap Test Success---
+// [TEST_SWAP]PY_VER=78, PRES_VER=71, STEP_VER=71
+// ---Swap Test Success---
+B:55.3 /55.0 T0:172.8 /120.0
+B:55.3 /55.0 T0:175.2 /120.0
+B:55.3 /55.0 T0:175.8 /120.0
+B:55.3 /55.0 T0:175.6 /120.0
+B:55.3 /55.0 T0:174.3 /120.0
+B:55.4 /55.0 T0:172.9 /120.0
+B:55.4 /55.0 T0:171.3 /120.0
+B:55.4 /55.0 T0:169.1 /120.0
+B:55.4 /55.0 T0:167.4 /120.0
+B:55.5 /55.0 T0:165.7 /120.0
+B:55.4 /55.0 T0:163.5 /120.0
+B:55.5 /55.0 T0:162.0 /120.0
+B:55.4 /55.0 T0:160.4 /120.0
+B:55.4 /55.0 T0:158.5 /120.0
+B:55.4 /55.0 T0:157.1 /120.0
+B:55.4 /55.0 T0:155.6 /120.0
+B:55.3 /55.0 T0:153.8 /120.0
+B:55.3 /55.0 T0:152.4 /120.0
+B:55.3 /55.0 T0:151.1 /120.0
+B:55.2 /55.0 T0:149.3 /120.0
+B:55.2 /55.0 T0:148.0 /120.0
+B:55.2 /55.0 T0:146.3 /120.0
+B:55.2 /55.0 T0:145.1 /120.0
+B:55.2 /55.0 T0:143.8 /120.0
+B:55.1 /55.0 T0:142.1 /120.0
+B:55.1 /55.0 T0:140.9 /120.0
+B:55.1 /55.0 T0:139.7 /120.0
+B:55.1 /55.0 T0:138.0 /120.0
+B:55.0 /55.0 T0:136.9 /120.0
+B:55.0 /55.0 T0:135.7 /120.0
+B:55.0 /55.0 T0:134.1 /120.0
+B:55.1 /55.0 T0:132.9 /120.0
+B:55.1 /55.0 T0:131.8 /120.0
+B:55.1 /55.0 T0:130.3 /120.0
+B:55.2 /55.0 T0:129.2 /120.0
+B:55.2 /55.0 T0:128.1 /120.0
+B:55.2 /55.0 T0:126.6 /120.0
+B:55.3 /55.0 T0:125.6 /120.0
+B:55.3 /55.0 T0:124.5 /120.0
+B:55.3 /55.0 T0:123.1 /120.0
+B:55.3 /55.0 T0:122.1 /120.0
+B:55.3 /55.0 T0:121.1 /120.0
+B:55.2 /55.0 T0:119.9 /120.0
+B:55.1 /55.0 T0:119.3 /120.0
+// EXTRA WIPE CYCLE = 3
+// >>>old tri_hold = [8000, 16000, 450]
+// x_axes: xyz
+// [PRES_TIME_CH0_INFO][CFG=0x3C MIN=36734.5673 MAX=36734.6642 DIF=0.0969 AVG=36734.6157]
+// [PRES_DATA_CH0_FTR_WAVE][3350556, 3348014, 3344611, 3343620, 3343822, 3344419, 3346603, 3348533, 3348411, 3348355, 3349439, 3350006, 3347628, 3343427, 3342396, 3344309, 3346939, 3347374, 3347371, 3348597, 3349631, 3349116, 3347772, 3345961, 3344515, 33
+// [PRES_DATA_CH0_INFO][CFG=0x3C MIN=3342396 MAX=3350556 DIF=8160 AVG=3346860]
+// x_park = 128
+// y_park = 128
+// Z-Home Check: current_z=10.00, saved_end_print_z=0.00, threshold=249.00
+// Z is normal, using standard homing lift
+// [TEST_SWAP]PY_VER=78, PRES_VER=71, STEP_VER=71
+// ---Swap Test Success---
+// probe at 128.000,128.000 is z=0.063750
+// probe at 128.000,128.000 is z=0.020250
+// probe at 128.000,128.000 is z=0.016250
+// [G28_RE_CHECK]
+// Try Times=1 cur_prec=0.0060
+// bst_z=0.018 bst_zps=[0.02,0.016] pro_zs=[0.064,0.02,0.016] pro_idxs=[16,5,4] cur_prec=0.0060
+// probe at 128.000,128.000 is z=-0.003000
+// probe at 128.000,128.000 is z=-0.001750
+// probe at 128.000,128.000 is z=-0.002000
+// [G28_RE_CHECK]
+// Try Times=2 cur_prec=0.0060
+// bst_z=0.018 bst_zps=[0.02,0.016] pro_zs=[0.064,0.02,0.016] pro_idxs=[16,5,4] cur_prec=0.0060
+// bst_z=-0.002 bst_zps=[-0.003,-0.002,-0.002] pro_zs=[-0.003,-0.002,-0.002] pro_idxs=[4,4,4] cur_prec=0.0060
+// strain_gauge_apply: 耗材库 ID=00001 名称=Generic PLA -> PA配置=Hyper PLA 喷嘴=220 PA基准=0.0860 体积速度=12.0
+// strain_gauge_apply: 开始PA校准 耗材=Generic PLA(PA=Hyper PLA) 喷嘴=220 PA基准=0.0860 步长=0.0020
+// strain_gauge_apply: 挤出速度计算: 喷嘴=0.40 层高=0.20 线宽=0.600 截面=0.1114mm³/mm 体积流量=12.0mm³/s -> 体积限速=107.7mm/s 外壁参考=200mm/s 慢速=10mm/s(F=600) 快速=107mm/s(F=6420)
+// strain_gauge_apply: [1/7] 归位...
+// strain_gauge_apply: [2/7] 升温与挤出位...
+// strain_gauge_apply: 喷嘴未达温(当前=119.7 目标=220)，先到挤出位再升温
+// strain_gauge_apply: 预热中...
+B:55.3 /55.0 T0:119.4 /220.0
+B:55.3 /55.0 T0:119.7 /220.0
+B:55.4 /55.0 T0:120.1 /220.0
+B:55.4 /55.0 T0:121.6 /220.0
+B:55.4 /55.0 T0:123.7 /220.0
+B:55.4 /55.0 T0:126.5 /220.0
+B:55.5 /55.0 T0:130.9 /220.0
+B:55.5 /55.0 T0:134.4 /220.0
+B:55.5 /55.0 T0:137.9 /220.0
+B:55.5 /55.0 T0:142.4 /220.0
+B:55.5 /55.0 T0:145.7 /220.0
+B:55.5 /55.0 T0:148.9 /220.0
+B:55.4 /55.0 T0:152.9 /220.0
+B:55.4 /55.0 T0:155.8 /220.0
+B:55.4 /55.0 T0:158.7 /220.0
+B:55.3 /55.0 T0:162.3 /220.0
+B:55.3 /55.0 T0:165.0 /220.0
+B:55.3 /55.0 T0:167.5 /220.0
+B:55.2 /55.0 T0:170.8 /220.0
+B:55.2 /55.0 T0:173.2 /220.0
+B:55.2 /55.0 T0:176.3 /220.0
+B:55.2 /55.0 T0:178.6 /220.0
+B:55.1 /55.0 T0:180.8 /220.0
+B:55.1 /55.0 T0:183.8 /220.0
+B:55.1 /55.0 T0:185.9 /220.0
+B:55.1 /55.0 T0:188.0 /220.0
+B:55.1 /55.0 T0:190.8 /220.0
+B:55.1 /55.0 T0:192.8 /220.0
+B:55.1 /55.0 T0:194.8 /220.0
+B:55.1 /55.0 T0:197.4 /220.0
+B:55.1 /55.0 T0:199.3 /220.0
+B:55.2 /55.0 T0:201.2 /220.0
+B:55.2 /55.0 T0:203.7 /220.0
+B:55.2 /55.0 T0:205.5 /220.0
+B:55.1 /55.0 T0:207.3 /220.0
+B:55.1 /55.0 T0:209.6 /220.0
+B:55.1 /55.0 T0:211.4 /220.0
+B:55.1 /55.0 T0:213.0 /220.0
+B:55.1 /55.0 T0:214.8 /220.0
+B:55.1 /55.0 T0:215.8 /220.0
+B:55.1 /55.0 T0:216.7 /220.0
+B:55.0 /55.0 T0:217.6 /220.0
+B:55.0 /55.0 T0:218.2 /220.0
+B:55.0 /55.0 T0:218.8 /220.0
+B:55.0 /55.0 T0:219.4 /220.0
+// strain_gauge_apply: 校准前冲刷 充满喷嘴 (E=40.0 F=4800 dwell=500ms retract=0.8)
+// strain_gauge_apply: 校准前冲刷完成
+// strain_gauge_apply: [4/7] 启动应变片采集...
+// strain_gauge_apply: [5/7] 执行PA测试挤出（10周期）...
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.076000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.078000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.080000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.082000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.084000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.088000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.090000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.092000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.094000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// strain_gauge_apply: 测试挤出完成，已停采(62878点，不含冷却段)
+// strain_gauge_apply: [6/7] 运行算法与归零...
+// strain_gauge_apply: 归零前降温至160℃
+// strain_gauge_apply: 清理废料...
+// strain_gauge_apply: 执行归位 (G28 Y) (校准完成恢复Y)
+// x_axes: xz
+// strain_gauge_apply: Y归位完成，保留Z基准
+// strain_gauge_apply: 应变片波形已保存 62878 点 -> /mnt/UDISK/printer_data/logs/strain_gauge_pa/saved_whole_stress.csv
+// strain_gauge_apply: 历史副本 -> /mnt/UDISK/printer_data/logs/strain_gauge_pa/pa_Hyper_PLA_20261224_103334.csv
+// strain_gauge_apply: [7/7] PA校准完成，推荐PA值=0.056000
+// strain_gauge_apply: 推荐波形=周期5 设定PA=0.084000
+// strain_gauge_apply: 校准结果已追加 -> /mnt/UDISK/pa_calibrate_results.csv (PA=0.056000 slope=n/a)
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.056000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// strain_gauge_apply: 已自动设置 PRESSURE_ADVANCE=0.056000
+// strain_gauge_apply: 已关闭喷头加热 (M104 S0)
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// max_volumetric_speed: 12
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// max_volumetric_speed: 12
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// max_volumetric_speed: 12
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// max_volumetric_speed: 12
+// print prepared
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.056000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L3
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L1
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to inverted
+// Switched to L4
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// Extruder 'extruder' direction set to normal
+// Switched to L2
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// SET_PRESSURE_ADVANCE is enabled
+// pressure_advance: 0.086000
+// pressure_advance_smooth_time: 0.040000
+// pressure_advance_offset_time: 0.008000
+// CANCEL_PRINT trigger ENABLE_PRESSURE_ADVANCE=1
+// Selector sweep: enabled=0 range=5.000mm speed=50.000mm/s cycles=3
+// Pressure advance enabled
+// END_PRINT: Saving Z position 54.45
+// E&BOARD_FAN STATE OFF
+// Run Current: 0.60A Hold Current: 0.20A
+Done printing file

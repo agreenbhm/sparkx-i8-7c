@@ -1,0 +1,10 @@
+CLAUDE.local.md
+*.local.md
+.DS_Store
+# large captures / logs pulled from the printer
+recon/**/*.log
+recon/**/*.gcode
+# Creality sources pulled for study; license unclear, do not redistribute
+recon/creality-src/
+__pycache__/
+*.pyc

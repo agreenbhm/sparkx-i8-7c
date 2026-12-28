@@ -1,0 +1,80 @@
+[INFO] 2026-12-28 09:54:45,244 [root] [feeder_manager:wrapped:41] quad_rack runtime switched by ready_same_material_4ch: type=quad_rack type_opt=2
+[ERROR] 2026-12-28 09:54:45,287 [root] [reactor:_dump_stall:652] REACTOR STALL detected: dispatch not advanced for 1.62s (threshold 1.5s). Thread stacks:
+[WARNING] 2026-12-28 09:54:45,291 [root] [strain_gauge_apply:_handle_ready:1382] strain_gauge_apply: 未找到hx711s模块（可选，平台检测优先用prtouch_v3）
+[INFO] 2026-12-28 09:54:45,292 [root] [feeder_manager:_on_ready:684] filament_operation: 'filament_rack' found, type=FilamentRackWrapper, has_get_feeder_handlers=True
+[INFO] 2026-12-28 09:54:45,293 [root] [feeder_manager:_on_ready:689] filament_operation: registered 'external'
+[INFO] 2026-12-28 09:54:45,293 [root] [feeder_manager:_on_ready:684] filament_operation: 'quad_lite' found, type=QuadLiteWrapper, has_get_feeder_handlers=True
+[INFO] 2026-12-28 09:54:45,294 [root] [feeder_manager:_on_ready:689] filament_operation: registered 'cfs_lite'
+[INFO] 2026-12-28 09:54:45,295 [root] [feeder_manager:_on_ready:680] filament_operation: 'smart_filament_rack' object not found
+[INFO] 2026-12-28 09:54:45,296 [root] [feeder_manager:_on_ready:684] filament_operation: 'quad_rack' found, type=QuadRackWrapper, has_get_feeder_handlers=True
+[INFO] 2026-12-28 09:54:45,297 [root] [feeder_manager:_on_ready:689] filament_operation: registered 'quad_rack'
+[INFO] 2026-12-28 09:54:45,298 [root] [feeder_manager:_on_ready:699] filament_operation: registered 'cfs_nano'
+[INFO] 2026-12-28 09:54:45,310 [root] [feeder_manager:_build_handler_table:713] filament_operation: handler table 46 entries
+[INFO] 2026-12-28 09:54:45,340 [root] [redis_publisher:connect:326] Redis Connection: Connected to /var/run/redis/redis-server.sock
+[INFO] 2026-12-28 09:54:45,341 [root] [redis_publisher:_handle_ready:718] Redis Publisher: Connected, subscribed to 43 objects
+[INFO] 2026-12-28 09:54:45,344 [root] [redis_publisher:subscribe:393] Redis Connection: Subscribed to klipper:cmd:get_status
+[INFO] 2026-12-28 09:54:45,345 [root] [redis_publisher:_handle_ready:726] Redis Publisher: Command channel subscribed: klipper:cmd:get_status
+[INFO] 2026-12-28 09:54:45,350 [root] [redis_publisher:_check_command_channel:879] Redis Publisher: Sub socket alive, fd=42
+[WARNING] 2026-12-28 09:54:45,641 [root] [reactor:_dump_top_processes:697] OS top processes by CPU time:
+[INFO] 2026-12-28 09:54:45,739 [root] [redis_publisher:_immediate_publish:1065] Redis Publisher: Immediately published 32 objects
+[INFO] 2026-12-28 09:54:45,745 [root] [redis_publisher:_publish_subscribed_objects:1095] Redis Publisher: Published subscribed objects list (43 objects)
+[INFO] 2026-12-28 09:54:45,746 [root] [redis_publisher:_register_event_handlers:1079] Redis Publisher: Registered event handlers
+[INFO] 2026-12-28 09:54:45,748 [root] [redis_publisher:_log_available_objects:1107] Redis Publisher: 34/43 objects available
+[WARNING] 2026-12-28 09:54:45,749 [root] [redis_publisher:_log_available_objects:1109] Redis Publisher: Unavailable objects: {'heater_generic chamber_heater', 'smart_filament_rack', 'heater_bed_1', 'output_pin fan1', 'output_pin fan2', 'heater_bed_0', 'motor_control', 'heater_bed_2', 'temperature_sensor chamber_temp'}
+[INFO] 2026-12-28 09:54:45,751 [root] [idle_cooler:_handle_ready:65] Idle cooler: Timer registered
+[INFO] 2026-12-28 09:54:45,752 [root] [filament_odometer:_get_current_epos:226] Odometer position_1 tracking executed E from extruder
+[INFO] 2026-12-28 09:54:45,755 [root] [filament_odometer:_get_current_epos:226] Odometer position_2 tracking executed E from extruder
+[INFO] 2026-12-28 09:54:45,756 [root] [filament_odometer:_get_current_epos:226] Odometer position_3 tracking executed E from extruder
+[INFO] 2026-12-28 09:54:45,758 [root] [filament_odometer:_get_current_epos:226] Odometer position_4 tracking executed E from extruder
+[INFO] 2026-12-28 09:54:45,759 [root] [smart_flush:_detect_flm_src:1873] smart_flush: material source changed none -> quad_rack
+[INFO] 2026-12-28 09:54:45,768 [root] [smart_flush:_wrap_print_prepared_macros:1803] smart_flush: wrapped PRINT_PREPARED for idle start
+[INFO] 2026-12-28 09:54:45,777 [root] [smart_flush:_handle_ready:1786] smart_flush: module ready v2.5-compat (enabled=True, legacy prepare=skip slow=15mm@F100 med=skip fast=20mm@max restore=40mm@max purge>60mm; phase P0/P1/P2/P4; backend=quad_rack)
+[INFO] 2026-12-28 09:54:45,778 [root] [rfd1_reader:_handle_ready:338] [rfd1_reader] version=v2.1 loaded from /usr/share/klipper/klippy/extras/rfd1_reader.py enable=1
+[INFO] 2026-12-28 09:54:45,782 [root] [rfd1_reader:_refresh_source_role:550] [rfd1_reader] source_role unknown -> quad_rack (UI path only)
+[INFO] 2026-12-28 09:54:45,784 [root] [rfd1_reader:_refresh_sensors:475] [rfd1_reader] sensors=['filament_sensor', 'filament_sensor_2', 'filament_sensor_3', 'filament_sensor_4'] (was [])
+[INFO] 2026-12-28 09:54:45,787 [root] [rfd1_reader:_refresh_sensors:475] [rfd1_reader] sensors=['filament_sensor', 'filament_sensor_2', 'filament_sensor_3', 'filament_sensor_4'] (was ['filament_sensor', 'filament_sensor_2', 'filament_sensor_3', 'filament_sensor_4'])
+[WARNING] 2026-12-28 09:54:46,070 [root] [reactor:_analyze_busy_callbacks:32] Reactor 58.511 busy for 2.517 with:
+[INFO] 2026-12-28 09:54:46,077 [root] [webhooks:process_received:281] webhooks client 22420200: New connection
+[INFO] 2026-12-28 09:54:46,078 [root] [webhooks:process_received:281] webhooks client 22420200: New connection
+[INFO] 2026-12-28 09:54:46,080 [root] [webhooks:process_received:281] webhooks client 21477928: New connection
+[INFO] 2026-12-28 09:54:46,081 [root] [webhooks:process_received:281] webhooks client 21477928: New connection
+[INFO] 2026-12-28 09:54:46,087 [root] [reactor:_check_timers:439] LED_DIAG state printing=0(flag=0 recovery=0) current=none filament_mask=0b1111 error_mask=0b0000 provider=attached/rack want=[solid, solid, solid, solid]
+[INFO] 2026-12-28 09:54:46,088 [root] [reactor:_check_timers:439] LED_DIAG send L1 oid=6 pin=PC11 mode=solid period=2000ms clock=4676997857 reason=not_current/filament
+[INFO] 2026-12-28 09:54:46,090 [root] [reactor:_check_timers:439] LED_DIAG send L2 oid=7 pin=PC12 mode=solid period=2000ms clock=4676997857 reason=not_current/filament
+[INFO] 2026-12-28 09:54:46,093 [root] [reactor:_check_timers:439] LED_DIAG send L3 oid=8 pin=PC13 mode=solid period=2000ms clock=4676997857 reason=not_current/filament
+[INFO] 2026-12-28 09:54:46,094 [root] [reactor:_check_timers:439] LED_DIAG send L4 oid=9 pin=PC14 mode=solid period=2000ms clock=4676997857 reason=not_current/filament
+[INFO] 2026-12-28 09:54:46,104 [root] [clocksync:calibrate_clock:273] calibrate_clock #2: adj_freq=119983592 drift=-136ppm mcu_freq=120000000 sync_window=4.000s print_time=0.000 est_print_time=36.518 pt_gap=-36.518 last_sync_time=32.369 sync1=36.518 sync2=40.518 sync1_clock=4668014317 sync2_clock=5147948685
+[INFO] 2026-12-28 09:54:46,106 [root] [clocksync:calibrate_clock:273] calibrate_clock #2: adj_freq=71672333 drift=-4550ppm mcu_freq=72000000 sync_window=4.000s print_time=0.000 est_print_time=36.518 pt_gap=-36.518 last_sync_time=33.459 sync1=36.518 sync2=40.518 sync1_clock=2808025645 sync2_clock=3094714977
+[INFO] 2026-12-28 09:54:46,107 [root] [clocksync:calibrate_clock:273] calibrate_clock #2: adj_freq=49999679 drift=-6ppm mcu_freq=50000000 sync_window=4.000s print_time=0.000 est_print_time=36.518 pt_gap=-36.518 last_sync_time=34.376 sync1=36.518 sync2=40.518 sync1_clock=5871848195 sync2_clock=6071846911
+[INFO] 2026-12-28 09:54:46,119 [root] [reactor:_check_timers:439] retries = 0, cmd = 0x1 0x3 0x0 0xa3 [#1]
+[INFO] 2026-12-28 09:54:46,128 [root] [filament_odometer:set_enabled:627] Odometer position_1 enabled=False pulses=0 epos=0.000
+[INFO] 2026-12-28 09:54:46,130 [root] [filament_odometer:set_enabled:627] Odometer position_2 enabled=False pulses=1 epos=0.000
+[INFO] 2026-12-28 09:54:46,131 [root] [filament_odometer:set_enabled:627] Odometer position_3 enabled=False pulses=1 epos=0.000
+[INFO] 2026-12-28 09:54:46,133 [root] [filament_odometer:set_enabled:627] Odometer position_4 enabled=False pulses=1 epos=0.000
+[INFO] 2026-12-28 09:54:46,134 [root] [reactor:_check_timers:439] air-print detector owner None -> quad_rack (box_enable_poll)
+[INFO] 2026-12-28 09:54:46,136 [root] [reactor:_check_timers:439] [BED_DRIFT] boot bed=21.64 soak_marker=False
+[INFO] 2026-12-28 09:54:46,154 [root] [rfd1_reader:_poll_sensors:648] [rfd1_reader] baseline 'filament_sensor' present=True
+[INFO] 2026-12-28 09:54:46,155 [root] [rfd1_reader:_poll_sensors:648] [rfd1_reader] baseline 'filament_sensor_2' present=True
+[INFO] 2026-12-28 09:54:46,157 [root] [rfd1_reader:_poll_sensors:648] [rfd1_reader] baseline 'filament_sensor_3' present=True
+[INFO] 2026-12-28 09:54:46,158 [root] [rfd1_reader:_poll_sensors:648] [rfd1_reader] baseline 'filament_sensor_4' present=True
+[INFO] 2026-12-28 09:54:46,176 [root] [feeder_manager:_refresh:1353] filament_detect: {'selected': {'feeder_type': 'quad_rack', 'tnn': None, 'filament_status': 'unknown'}, 'feeders': {'quad_rack': {'connection_status': 'unsupported', 'channel_status': ['detected', 'detected', 'detected', 'detected']}}}
+[INFO] 2026-12-28 09:54:46,214 [root] [webhooks:_process_request:288] webhooks: method:objects/query,received {'objects': {'bed_mesh': None}},id:15
+[INFO] 2026-12-28 09:54:46,215 [root] [webhooks:_handle_query:736] _handle_query: is_subscribe=False, method=objects/query, objects=['bed_mesh']
+[WARNING] 2026-12-28 09:54:46,218 [root] [reactor:_analyze_busy_callbacks:32] Reactor 58.658 busy for 0.093 with:
+[INFO] 2026-12-28 09:54:46,224 [root] [webhooks:_process_request:288] webhooks: method:objects/query,received {'objects': {'mcu': None, 'mcu nozzle_mcu': None, 'mcu bed_mcu': None, 'mcu rpi': None}},id:16
+[INFO] 2026-12-28 09:54:46,225 [root] [webhooks:_handle_query:736] _handle_query: is_subscribe=False, method=objects/query, objects=['mcu', 'mcu nozzle_mcu', 'mcu bed_mcu', 'mcu rpi']
+[INFO] 2026-12-28 09:54:46,227 [root] [reactor:_dispatch_loop:746] _dispatch_loop current nice = -10
+[INFO] 2026-12-28 09:54:46,228 [root] [reactor:_dispatch_loop:748] _dispatch_loop new nice = -10
+[INFO] 2026-12-28 09:54:46,230 [root] [webhooks:_process_request:288] webhooks: method:shakehands,received {},id:884243941
+[INFO] 2026-12-28 09:54:46,232 [root] [webhooks:_process_request:290] webhooks: method:shakehands,finished {},id:884243941
+[INFO] 2026-12-28 09:54:46,234 [root] [webhooks:_process_request:288] webhooks: method:shakehands,received {},id:885263853
+[INFO] 2026-12-28 09:54:46,235 [root] [webhooks:_process_request:290] webhooks: method:shakehands,finished {},id:885263853
+[INFO] 2026-12-28 09:54:46,240 [root] [gcode:respond_info:561] Extruder 'extruder' direction set to normal
+[INFO] 2026-12-28 09:54:46,242 [root] [gcode:respond_info:561] FilamentSelectorOpt ready: position=L1 target=L1 encoding=0x07 error=none
+[INFO] 2026-12-28 09:54:46,249 [root] [feeder_manager:_refresh:1353] filament_detect: {'selected': {'feeder_type': 'quad_rack', 'tnn': 'T1A', 'filament_status': 'detected'}, 'feeders': {'quad_rack': {'connection_status': 'unsupported', 'channel_status': ['detected', 'detected', 'detected', 'detected']}}}
+[INFO] 2026-12-28 09:54:46,254 [root] [reactor:_check_timers:439] LED_DIAG state printing=0(flag=0 recovery=0) current=L1 filament_mask=0b1111 error_mask=0b0000 provider=attached/rack want=[breathe, solid, solid, solid]
+[INFO] 2026-12-28 09:54:46,256 [root] [reactor:_check_timers:439] LED_DIAG send L1 oid=6 pin=PC11 mode=breathe period=2000ms clock=4698610990 reason=current/filament
+[INFO] 2026-12-28 09:54:46,260 [root] [reactor:_check_timers:439] retries = 0, cmd = 0x2 0x3 0x0 0xa3 [#2]
+[INFO] 2026-12-28 09:54:46,262 [root] [serialhdl:_bg_thread:71] selector_state event=started error=none current=L1 target=L1 encoding=0x07
+[INFO] 2026-12-28 09:54:46,264 [root] [webhooks:process_received:281] webhooks client 21477928: New connection
+[INFO] 2026-12-28 09:54:46,269 [root] [webhooks:_process_request:288] webhooks: method:gcode/script,received {'script': 'FILAMENT_RACK_MODIFY'},id:886234084
