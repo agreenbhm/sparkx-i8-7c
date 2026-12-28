@@ -33,6 +33,12 @@ set **Multiplier = 0.13**. A printer preset cannot set it.
   fast swaps). **Filament 4–7 → T3–T6** (CFS Nano slots A–D on lane 4, ~1.5 min per swap between them).
   Put the colors used on the most layers on filaments 1–3.
 
-## Upload
-Export the G-code and upload it in Fluidd (`http://<printer-ip>:4408` → Jobs). Direct upload from Orca (host type
-OctoPrint → Moonraker on :7125) is untested: on the test printer, Moonraker rejects POST requests from the LAN.
+## Upload from Orca
+Use the printer's own Creality Print service (tested):
+1. Click the Wi-Fi/connection icon next to the printer name → **Print Host upload**.
+2. **Host Type: Creality Print**. **Hostname:** your printer's IP or hostname (no port, no `http://`). Leave **API Key**
+   empty. **Test** → "Connected to CrealityPrint successfully!".
+3. **Device UI:** `http://<printer>:4408` (Fluidd). That gives the Device tab a full dashboard (camera, console,
+   files). Without it, the tab loads port 80, which has no web page.
+
+`Octo/Klipper` doesn't work: Moonraker's OctoPrint emulation is off on the i8 (`/api/version` returns 404).
