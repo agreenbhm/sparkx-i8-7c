@@ -58,8 +58,8 @@ flowchart LR
   progress bar and time estimate on the i8.
 
 > [!WARNING]
-> **Status: working, early.** Tested on one printer: complete 7-color prints with zero pauses. Expect rough
-> edges. Read [Safety](#safety) before plugging anything in.
+> **Status: working, early.** Tested on one printer: 7-color test plates with zero pauses, and a 3.5-hour, 24-swap
+> OrcaSlicer print (Mario) that finished after two recoverable pauses. Expect rough edges. Read [Safety](#safety) before plugging anything in.
 
 ## 🧪 Tested with
 | Item | Version |
@@ -77,9 +77,14 @@ flowchart LR
 | Lanes 1–3 ↔ anything | stock, ~2 s plus the slicer's purge |
 | Nano slot ↔ Nano slot (warm, mid-print) | **84–90 s**: cut and moves ~20 s, unload ~8 s, load ~11 s, sync ~30 s, purge and wipe ~17 s |
 | 2-layer 7-color test plate, 12 changes, 7 of them Nano swaps | 25.9 min |
+| 10-layer 7-color Mario (OrcaSlicer), 44 changes, 24 of them Nano swaps | ~4 h (Orca estimate 3 h 23 min without swaps) |
 
 > [!TIP]
 > **Rule of thumb:** put the colors used on the most layers in lanes 1–3, and the accent colors in the Nano.
+
+> [!IMPORTANT]
+> **Nano spools must turn freely.** During the purge the extruder pulls filament off the spool on its own. A dragging
+> spool (tangle, rubbing, badly seated) makes it slip, and the add-on pauses with "extruder did not grab".
 
 ## 🔩 Hardware
 - SPARKX i8, stock firmware.
@@ -139,7 +144,8 @@ with the new version before printing.
 | `SEVENC_STATUS` | Lane-4 slot, sensor, Nano state, settings |
 | `SEVENC_CHANGE SLOT=A..D` | Full lane-4 swap: cut, unload, load, sync, purge, wipe. Works idle or mid-print. |
 | `SEVENC_SET_SLOT SLOT=A..D\|NONE` | Correct the add-on's record of what's in lane 4 (after manual fiddling) |
-| `SEVENC_ENGAGE [SLOT=]` | Recovery: filament sits at the lane-4 sensor but isn't in the nozzle → pull it in and purge (idle only) |
+| `SEVENC_ENGAGE [SLOT=]` | Recovery: filament sits at the lane-4 sensor but isn't in the nozzle → pull it in and purge (idle or paused) |
+| `SEVENC_NANO_UNLOAD_ALL [MM=250] [SLOTS=ABCD]` | Park every Nano slot back from the hub (idle only; refuses if lane 4 holds filament unless `FORCE=1`) |
 | `SEVENC_NANO_UNLOAD SLOT=` / `SEVENC_NANO_LOAD SLOT=` / `SEVENC_NANO_STOP SLOT=` | Drive one Nano slot directly |
 | `T3`–`T6` | Wrapped when `wrap_tools: True`: swap the Nano slot if needed, then run the stock `T3` |
 
@@ -152,7 +158,8 @@ Main settings in `i8_7c.cfg`: `wrap_tools`, `slot_t3`…`slot_t6` (tool → slot
 |---|---|
 | Print start pauses at the self-check (key 1302) | A Nano slot is at the lane-4 sensor but not engaged. Cancel, then run `SEVENC_ENGAGE`. |
 | `sensor not triggered after … mm` | A jam at the hub, or a spool was inserted mid-swap (the Nano auto-preloads and ignores commands). Check the path, then run `SEVENC_CHANGE` again. |
-| `extruder did not grab the filament` | The filament reached the sensor but not the extruder gears. Run `SEVENC_ENGAGE`, and check the 22 mm hub→lane-4 tube is seated. |
+| Pause: `extruder did not grab the filament` | The purge saw no filament motion (after one automatic retry). Most often the spool is dragging: make it turn freely. Otherwise check the 22 mm hub→lane-4 tube is seated and the nozzle isn't clogging. Then `SEVENC_ENGAGE` and `RESUME`. |
+| Console: `purge weak` | The purge moved less than half the expected filament. Same causes as above; fix before it becomes a pause. |
 | Box-print errors at print start after attaching the Nano | The add-on runs `BOX_ENABLE_CFS_PRINT ENABLE=0` automatically (`auto_disable_box_print`). If it reappears, run it by hand. |
 | Anything else | `SEVENC_STATUS` plus the `i8-7c:` lines from `klippy.log` (`/mnt/UDISK/printer_data/logs/`). Open an issue with both. |
 

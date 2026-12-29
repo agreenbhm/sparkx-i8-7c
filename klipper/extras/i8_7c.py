@@ -17,6 +17,7 @@
 import json
 import logging
 import os
+import re
 
 from .extDev import ExternDevMgr, EXT_DEV_NANO, gChn_map
 
@@ -30,6 +31,28 @@ RES_OK = 0x00
 RESULTS = {0x00: 'OK', 0x03: 'TIMEOUT_0x03', 0x0A: 'EXTRUDE_ERR6',
            0x0E: 'EXTRUDE_ERR9', 0xFF: 'NO_RESPONSE'}
 LANE4_TNN = 'T1D'
+TOOLS = ('T0', 'T1', 'T2', 'T3', 'T4', 'T5', 'T6')
+# rough names for the console colour map (nearest RGB)
+COLOR_NAMES = (
+    ('black', (0, 0, 0)), ('gray', (128, 128, 128)), ('white', (255, 255, 255)),
+    ('red', (220, 0, 0)), ('orange', (255, 128, 0)), ('yellow', (255, 230, 0)),
+    ('green', (0, 170, 0)), ('cyan', (0, 230, 230)), ('light cyan', (128, 255, 255)),
+    ('light blue', (150, 200, 255)), ('blue', (0, 0, 230)),
+    ('purple', (130, 0, 200)), ('pink', (255, 120, 190)),
+    ('brown', (120, 70, 20)), ('beige', (220, 215, 180)))
+
+
+def _hex_rgb(text):
+    m = re.search(r'([0-9A-Fa-f]{6})\s*$', str(text).strip())
+    if not m:
+        return None
+    h = m.group(1)
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _color_name(rgb):
+    return min(COLOR_NAMES, key=lambda nc: sum((a - b) ** 2 for a, b
+                                               in zip(rgb, nc[1])))[0]
 
 
 class ChangeError(Exception):
@@ -70,6 +93,10 @@ class I8SevenColor:
         self.verify_wheel = config.getboolean('verify_wheel', False)
         # lane-4 odometer pulses required during the purge (0 = no check)
         self.min_purge_pulses = config.getint('min_purge_pulses', 2, minval=0)
+        # lane-4 odometer pulses per mm of filament: ~0.3 measured (60 mm
+        # purge -> 17-19 pulses). Below half the expected count we warn.
+        self.purge_pulses_per_mm = config.getfloat('purge_pulses_per_mm', 0.3,
+                                                   minval=0.)
         # retract that clears the lane-4 sensor from the lane drive (measured 40)
         self.unload_clear_mm = config.getint('unload_clear_mm', 40, minval=20,
                                              maxval=120)
@@ -91,6 +118,12 @@ class I8SevenColor:
         cfg_dir = os.path.dirname(self.printer.get_start_args()['config_file'])
         self.state_path = config.get('state_file',
                                      os.path.join(cfg_dir, 'i8_7c_state.json'))
+        # print-start colour map from the G-code's filament_colour list
+        self.color_map_enabled = config.getboolean('color_map', True)
+        self.color_mismatch = config.getint('color_mismatch_distance', 120,
+                                            minval=0, maxval=442)
+        self.color_map = {}
+        self._mapped_file = None
         # --- runtime ---------------------------------------------------
         self.mgr = ExternDevMgr(config)
         self.lane4_slot = self._load_state()
@@ -110,6 +143,9 @@ class I8SevenColor:
                  "i8-7c: feed SLOT to the lane-4 sensor"),
                 ('SEVENC_NANO_STOP', self.cmd_NANO_STOP,
                  "i8-7c: stop + unclamp SLOT"),
+                ('SEVENC_NANO_UNLOAD_ALL', self.cmd_NANO_UNLOAD_ALL,
+                 "i8-7c: retract every Nano slot [MM=250] [SLOTS=ABCD] and "
+                 "release it, ready to wind out (lane 4 must be unloaded)"),
                 ('SEVENC_BENCH_FEED', self.cmd_BENCH_FEED,
                  "i8-7c bench: Nano continuous feed SLOT for SECONDS, "
                  "report wheel distance"),
@@ -128,6 +164,9 @@ class I8SevenColor:
         if self.auto_disable:
             self.reactor.register_timer(self._box_print_timer,
                                         self.reactor.monotonic() + 10.)
+        if self.color_map_enabled:
+            self.reactor.register_timer(self._color_map_timer,
+                                        self.reactor.monotonic() + 5.)
         # make sure auto-preload is on after any interrupted changeover
         self.reactor.register_timer(self._startup_preload,
                                     self.reactor.monotonic() + 20.)
@@ -161,6 +200,80 @@ class I8SevenColor:
         return eventtime + 5.
 
     # ------------------------------------------------------------------
+    # colour map
+    # ------------------------------------------------------------------
+    def _color_map_timer(self, eventtime):
+        try:
+            ps = self.printer.lookup_object('print_stats').get_status(eventtime)
+            fn = ps.get('filename') or None
+            if ps.get('state') == 'printing' and fn and fn != self._mapped_file:
+                self._mapped_file = fn
+                self.color_map = self._read_colors(fn)
+                if self.color_map:
+                    self.gcode.respond_info(self._color_map_text(eventtime))
+            elif ps.get('state') not in ('printing', 'paused'):
+                self._mapped_file = None
+        except Exception:
+            logging.exception("i8_7c: colour map failed")
+        return eventtime + 3.
+
+    def _read_colors(self, filename):
+        """filament_colour from the slicer's settings block (at the end of
+        Orca / Creality Print files)."""
+        vsd = self.printer.lookup_object('virtual_sdcard')
+        path = os.path.join(vsd.sdcard_dirname, filename)
+        with open(path, 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 2 * 1024 * 1024))
+            tail = f.read().decode('utf-8', 'replace')
+        m = re.search(r'^; filament_colou?r = (.+)$', tail, re.M)
+        if not m:
+            return {}
+        cols = [c.strip().strip('"') for c in m.group(1).split(';')]
+        return {TOOLS[i]: c for i, c in enumerate(cols[:len(TOOLS)])
+                if _hex_rgb(c)}
+
+    def _nano_colors(self, eventtime):
+        """Slot colours the Nano reports (set on the touchscreen or by
+        RFID); None for unknown."""
+        out = {}
+        try:
+            box = self.printer.lookup_object('box', None)
+            vals = box.get_status(eventtime)['T1']['color_value']
+            for slot, v in zip(SLOTS, vals):
+                out[slot] = _hex_rgb(v) if str(v) not in ('unknown', '-1') \
+                    else None
+        except Exception:
+            pass
+        return out
+
+    def _color_map_text(self, eventtime):
+        parts, warn = [], []
+        nano = self._nano_colors(eventtime)
+        for tool in TOOLS:
+            col = self.color_map.get(tool)
+            if col is None:
+                continue
+            rgb = _hex_rgb(col)
+            if tool in self.tool_map:
+                slot = self.tool_map[tool]
+                where = 'Nano ' + slot
+                have = nano.get(slot)
+                if have is not None and self.color_mismatch and (
+                        sum((a - b) ** 2 for a, b in zip(rgb, have)) ** 0.5
+                        > self.color_mismatch):
+                    warn.append("%s wants %s (%s) but Nano %s is set to %s"
+                                % (tool, _color_name(rgb), col, slot,
+                                   _color_name(have)))
+            else:
+                where = 'lane %d' % (TOOLS.index(tool) + 1)
+            parts.append("%s %s %s %s" % (tool, where, col, _color_name(rgb)))
+        text = "i8-7c color map:\n  " + "\n  ".join(parts)
+        if warn:
+            text += "\n  !! CHECK SPOOLS: " + "\n  !! ".join(warn)
+        return text
+
+    # ------------------------------------------------------------------
     # state
     # ------------------------------------------------------------------
     def _load_state(self):
@@ -183,7 +296,8 @@ class I8SevenColor:
     def get_status(self, eventtime):
         return {'lane4_slot': self.lane4_slot or 'none',
                 'in_change': self.in_change,
-                'tools_wrapped': bool(self.orig_tools)}
+                'tools_wrapped': bool(self.orig_tools),
+                'color_map': dict(self.color_map)}
 
     # ------------------------------------------------------------------
     # helpers
@@ -545,10 +659,10 @@ class I8SevenColor:
             self._stop(slot)
             res.append(r)
         self._unclamp(slot)
+        # EXTRUDE_ERR6 on every round is common when the spool drags a little
+        # and the extruder grabs anyway (Mario test, slot A x2): log only. The
+        # odometer-checked purge that follows is the real grab test.
         logging.info("i8_7c: sync load %s %s", slot, [self._res(r) for r in res])
-        if all(r not in (RES_OK, 0x03) for r in res):
-            raise ChangeError("slot %s: sync load failed %s"
-                              % (slot, [self._res(r) for r in res]))
 
     # ------------------------------------------------------------------
     # lane-4 changeover
@@ -601,15 +715,22 @@ class I8SevenColor:
             self._save_state()
             # 3. new slot up to the lane drive
             self.nano_load(slot)
+            # the new slot is in lane 4 now, gripped or not: record it so a
+            # failed grab only needs SEVENC_ENGAGE, not SEVENC_SET_SLOT
+            self.lane4_slot = slot
+            self._save_state()
             # 4. select lane 4 and pull it in with the Nano pushing
             self._run(go_chute)
             self._select_lane4()
-            self.sync_load(slot)
-            self.lane4_slot = slot
-            self._save_state()
-            # 5. purge + wipe at the chute
-            self._purge_checked(slot)
+            # 5. purge + wipe at the chute (the purge checks the grab)
+            self._grab_and_purge(slot, gcmd)
             self._run("BOX_NOZZLE_CLEAN\nM400")
+        except Exception:
+            try:
+                self._run("RESTORE_GCODE_STATE NAME=SEVENC_CHANGE")
+            except Exception:
+                logging.exception("i8_7c: restore after failed change")
+            raise
         finally:
             self.in_change = False
             self.change_started_printing = False
@@ -622,7 +743,18 @@ class I8SevenColor:
         self._run("RESTORE_GCODE_STATE NAME=SEVENC_CHANGE")
         gcmd.respond_info("i8-7c: lane 4 now slot %s" % (slot,))
 
-    def _purge_checked(self, slot):
+    def _grab_and_purge(self, slot, gcmd):
+        # sync load + odometer-checked purge, retried once: a marginal grab
+        # (spool drag, squashed tip) often takes on the second push
+        self.sync_load(slot)
+        try:
+            self._purge_checked(slot, gcmd)
+        except ChangeError as e:
+            gcmd.respond_info("i8-7c: %s -- retrying once" % (e,))
+            self.sync_load(slot)
+            self._purge_checked(slot, gcmd)
+
+    def _purge_checked(self, slot, gcmd=None):
         # Purge with the extruder alone; the lane-4 odometer must see the
         # filament move, else the sync load did not get it gripped.
         if not self.purge_mm:
@@ -638,7 +770,14 @@ class I8SevenColor:
         logging.info("i8_7c: purge %s odometer pulses +%d", slot, delta)
         if delta < self.min_purge_pulses:
             raise ChangeError("slot %s: extruder did not grab the filament "
-                              "(no lane-4 motion during purge)" % (slot,))
+                              "(%d lane-4 pulses during purge; check the "
+                              "spool turns freely)" % (slot, delta))
+        expect = self.purge_mm * self.purge_pulses_per_mm
+        if gcmd is not None and delta < expect / 2.:
+            gcmd.respond_info("i8-7c: slot %s purge weak (%d pulses, ~%.0f "
+                              "expected): check its spool turns freely and "
+                              "the nozzle is not clogging"
+                              % (slot, delta, expect))
 
     def lane4_engage(self, slot, gcmd):
         """Recovery: lane-4 filament sits at the lane drive (after
@@ -670,10 +809,9 @@ class I8SevenColor:
                       % (chute_x, chute_y, self.travel_speed))
             self._run("M109 S%.0f" % (temp,))
             self._select_lane4()
-            self.sync_load(slot)
             self.lane4_slot = slot
             self._save_state()
-            self._purge_checked(slot)
+            self._grab_and_purge(slot, gcmd)
             self._run("BOX_NOZZLE_CLEAN\nM400")
         finally:
             self.in_change = False
@@ -686,8 +824,10 @@ class I8SevenColor:
         msg = "i8-7c: lane-4 change failed: %s" % (err,)
         logging.error(msg)
         if self._printing():
-            gcmd.respond_info(msg + " -- pausing. Fix, run SEVENC_SET_SLOT if "
-                              "needed, then SEVENC_CHANGE and T3 before RESUME.")
+            gcmd.respond_info(msg + " -- pausing. Fix the cause (spool "
+                              "drag, tangle, jam), then SEVENC_ENGAGE (or "
+                              "SEVENC_CHANGE SLOT=%s if lane 4 is empty) and "
+                              "RESUME." % (self.lane4_slot or '?',))
             self._run("PAUSE")
             return
         raise gcmd.error(msg)
@@ -734,6 +874,8 @@ class I8SevenColor:
                            'filament' if self._sensor() else 'empty',
                            'connected' if self._nano_ok() else 'NOT connected',
                            self._current_tnn(), bool(self.orig_tools), tmap))
+        if self.color_map:
+            gcmd.respond_info(self._color_map_text(self.reactor.monotonic()))
 
     def cmd_SET_SLOT(self, gcmd):
         self.lane4_slot = self._slot_param(gcmd, allow_none=True)
@@ -772,7 +914,11 @@ class I8SevenColor:
                           % (slot, fed, slot))
 
     def cmd_ENGAGE(self, gcmd):
-        self._idle_check(gcmd)
+        # allowed idle or paused (recovery after a failed mid-print grab)
+        if self._print_state() == 'printing':
+            raise gcmd.error("i8-7c: not allowed while printing (pause first)")
+        if not self._nano_ok():
+            raise gcmd.error("i8-7c: no connected CFS-Nano")
         slot = gcmd.get('SLOT', None)
         slot = self._slot_param(gcmd) if slot is not None else self.lane4_slot
         if slot is None:
@@ -881,6 +1027,48 @@ class I8SevenColor:
                   t_move, abs(samples[-1]) / t_move if samples else 0, samples))
         logging.info(msg)
         gcmd.respond_info(msg)
+
+    def cmd_NANO_UNLOAD_ALL(self, gcmd):
+        """Pull every slot back towards the Nano and release it so the
+        spools can be wound out by hand.  Lane 4 must already be out of the
+        toolhead (screen Unload) so we never pull against the extruder."""
+        self._idle_check(gcmd)
+        mm = gcmd.get_int('MM', 250, minval=20, maxval=600)
+        slots = gcmd.get('SLOTS', ''.join(SLOTS)).strip().upper()
+        if not slots or any(c not in SLOTS for c in slots):
+            raise gcmd.error("i8-7c: SLOTS must be letters A-D, e.g. SLOTS=AC")
+        if self._sensor() and not gcmd.get_int('FORCE', 0):
+            raise gcmd.error(
+                "i8-7c: lane-4 sensor still sees filament. Unload lane 4 first "
+                "(screen Unload), or add FORCE=1 if it is only at the lane "
+                "inlet and not in the extruder")
+        self._preload(False)
+        report = []
+        try:
+            for slot in slots:
+                t0 = self.reactor.monotonic()
+                self._set_idle()
+                done, res = 0, RES_OK
+                while done < mm:
+                    step = min(255, mm - done)
+                    res = self._retract_fast(slot, step, idle=False)
+                    if res != RES_OK:
+                        break
+                    done += step
+                self._set_idle()
+                unc = self._unclamp(slot)
+                report.append("%s: %s %d mm, release %s (%.0f s)" % (
+                    slot, 'retracted' if res == RES_OK else
+                    'stopped at %s after' % self._res(res), done,
+                    self._res(unc), self.reactor.monotonic() - t0))
+                logging.info("i8_7c: unload-all %s", report[-1])
+        finally:
+            self._preload(True)
+        if self.lane4_slot in slots:
+            self.lane4_slot = None
+            self._save_state()
+        gcmd.respond_info("i8-7c: Nano unload-all\n  " + "\n  ".join(report)
+                          + "\n  Wind the spools out slowly by hand.")
 
     def cmd_NANO_STOP(self, gcmd):
         slot = self._slot_param(gcmd)

@@ -66,7 +66,12 @@ ssh root@<printer> 'rm -rf /usr/share/klipper/klippy/extras/__pycache__/i8_7c*; 
   engaged. Recovery: `SEVENC_ENGAGE`.
 - **Attaching a Nano enables "box print"**, which breaks print start. The add-on runs
   `BOX_ENABLE_CFS_PRINT ENABLE=0` (`auto_disable_box_print`).
-- `0x0A` EXTRUDE_ERR6 replies during sync rounds are harmless.
+- `0x0A` EXTRUDE_ERR6 replies during sync rounds are harmless, even on all 3 rounds (the extruder still grabs). Only
+  the odometer-checked purge decides whether a load worked.
+- **A dragging Nano spool makes the extruder slip** during the purge (no odometer pulses). Ask the owner to free the
+  spool before suspecting the code.
+- **`[include i8_7c.cfg]` must be the last include in `printer.cfg`** (just above `SAVE_CONFIG`): our `[smart_flush]
+  restore_length: 20` only overrides the stock section if it comes after it.
 - **Keep load off the printer's host while it prints.** Don't poll by reading the whole `klippy.log` (often >10 MB)
   or run heavy SSH work mid-print. Host stalls during homing caused an MCU shutdown (key93 "Stepper too far in past")
   while a monitor did exactly that. Use `tail -c` on the log or query the Klipper socket, at most every 30 s.
@@ -79,13 +84,6 @@ ssh root@<printer> 'rm -rf /usr/share/klipper/klippy/extras/__pycache__/i8_7c*; 
 - Don't invent protocol facts. Mark guesses as *(inferred)* and say how to verify them.
 
 ## Open work (good first tasks)
-- **Purge tuning (next restart, owner-approved plan):**
-  - Add-on Nano-swap purge: `purge_mm` 60 → ~30 in `i8_7c.cfg`. The slicer's prime-tower purge follows each swap
-    anyway, so 60 mm double-purges.
-  - Stock screen-load flush double-poops: `[smart_flush]` runs 15 slow + 20 fast + `restore_length` 40 = 75 mm, and
-    anything over 60 mm adds a second drop. Set `restore_length: 20` (55 mm, one drop) **from our include**. That
-    needs `[include i8_7c.cfg]` moved to the end of `printer.cfg`, just above the `SAVE_CONFIG` block: the stock
-    `[smart_flush]` section sits below the include and would otherwise win. Back up `printer.cfg` first.
 - **CFS Lite port:** see `docs/porting-cfs-lite.md`. Needs someone with a Lite.
 - Spool runout of a Nano slot mid-print; resume after a pause during a swap.
 - Survival across Creality OTA updates (an `install.sh` / `uninstall.sh`).

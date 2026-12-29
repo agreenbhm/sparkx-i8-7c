@@ -335,3 +335,17 @@ Total 8 min 13 s; ~4–5 min expected after the fix below (and no homing/heating
 - **7 in-print Nano swaps** (B→C, C→D, D→A, A→B, B→A, A→D, D→C), each **84–90 s**, zero pauses/fallbacks.
 - Print 25.9 min / total 28.2 min (was 40.4 / 42.7 with 6 slow swaps). Purge odometer +18/+19 every swap.
 - Per swap: unload 7.8–8.9 s, load 10.3–11.7 s (sensor after 6.3–8.0 s), sync 3 rounds ~30 s, purge+wipe ~17 s.
+
+## Mario: first OrcaSlicer 7-color print (2026-12-29, 10 layers, 44 changes, 24 Nano swaps) ✅ with pauses
+- Sliced in Orca 2.5.5 with the repo presets (flush multiplier 0.13, prime tower). Finished, ~4 h.
+- Swaps ~1.5 min each, purge odometer +17–19 per 60 mm.
+- **2 false pauses, slot A:** sync load returned EXTRUDE_ERR6 on all 3 rounds, which the old code treated as failure,
+  yet the odometer moved +11 during sync. Recovered by hand (set slot, reheat, purge, wipe, RESUME).
+- **1 real pause, slot B:** purge odometer +0 (cyan just before: +3). A 20 mm test extrusion moved 1 pulse and
+  extruded very little. Cause: the blue spool was dragging in the Nano. Freed it → 5 pulses per 20 mm, resumed.
+- Fixes deployed after the print: ERR6 is logged only; grab + purge retried once before pausing; "purge weak"
+  warning below half the expected pulses (`purge_pulses_per_mm` 0.3); slot recorded before the grab;
+  `SEVENC_ENGAGE` allowed while paused; gcode state restored on a failed change; `purge_mm` 60 → 30;
+  `[smart_flush] restore_length: 20` from our include (moved to the end of printer.cfg).
+- Idle check after deploy: C→A in 184 s from a cold nozzle (~100 s heating), sync ['ERR6','OK','ERR6'] → no pause,
+  30 mm purge +9 pulses (expected 9).
