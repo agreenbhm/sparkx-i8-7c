@@ -42,3 +42,26 @@ Use the printer's own Creality Print service (tested):
    files). Without it, the tab loads port 80, which has no web page.
 
 `Octo/Klipper` doesn't work: Moonraker's OctoPrint emulation is off on the i8 (`/api/version` returns 404).
+
+## Progress bar, time remaining and layer count (post-processing script)
+The i8 firmware computes progress and time remaining only from `;TIME_ELAPSED:` comments, which Creality Print writes
+and Orca doesn't. Without them, the screen and Fluidd stay at 0 %. It also counts a layer for both `;LAYER_CHANGE`
+and `; layer #`, which Orca writes both of ("layer 13 of 10").
+[`i8_postprocess.py`](i8_postprocess.py) fixes both after slicing. For 7-color files, it also counts the Nano slot
+swaps and adds their time (90 s each by default) to the estimate.
+
+1. Install Python 3 (python.org; on Windows tick "Add to PATH").
+2. Save `i8_postprocess.py` somewhere permanent.
+3. Orca → process settings → **Others → Post-processing Scripts**:
+   ```
+   "C:\Path\To\python.exe" "C:\Path\To\i8_postprocess.py";
+   ```
+   (macOS/Linux: `/usr/bin/python3 /path/to/i8_postprocess.py;`). Add `--swap-seconds 100` to change the swap time.
+4. Re-slice. The G-code now has a line `; i8_postprocess: …`, plus `; i8-7c: N Nano slot swaps …` for 7-color files.
+
+## Known upload issue
+Orca's Creality Print upload adds a folder field that the i8's upload service mishandles. The saved G-code then
+starts with 4 lines of upload wrapper (`--------------------------…`, `Content-Disposition: …`). Klipper skips them
+and prints normally, but the screen may not show the file's thumbnail or info. For a clean file, upload through
+Fluidd instead (Jobs → upload).
+
