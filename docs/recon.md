@@ -349,3 +349,7 @@ Total 8 min 13 s; ~4–5 min expected after the fix below (and no homing/heating
   `[smart_flush] restore_length: 20` from our include (moved to the end of printer.cfg).
 - Idle check after deploy: C→A in 184 s from a cold nozzle (~100 s heating), sync ['ERR6','OK','ERR6'] → no pause,
   30 mm purge +9 pulses (expected 9).
+- Correction (same day): `[smart_flush] restore_length: 20` did **not** stop the double poop on a screen load (white,
+  lane 2: still 2 × 60 mm). That flush is the closed `quad_rack` load flush (3 × [5 mm @ 50 + 15 mm @ 240], wipe,
+  repeat). `restore_length` is the purge after RESUME, so the override was removed again (back to stock 40).
+- Stock Klipper tree + configs snapshotted to `recon/creality-src/fw-2.0.1.8.1/` (gitignored) before any OTA.

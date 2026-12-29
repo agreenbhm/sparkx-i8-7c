@@ -108,7 +108,7 @@ flowchart LR
    scp klipper/i8_7c.cfg       root@<printer>:/mnt/user_data/printer_data/config/
    ```
 3. Add this line at the **end** of `printer.cfg` (Fluidd → Configuration, or over SSH), just above the
-   `#*# <--- SAVE_CONFIG --->` block if there is one. It must come after the stock `[smart_flush]` section:
+   `#*# <--- SAVE_CONFIG --->` block if there is one:
    ```ini
    [include i8_7c.cfg]
    ```

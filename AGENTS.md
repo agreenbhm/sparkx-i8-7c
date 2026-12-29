@@ -70,8 +70,9 @@ ssh root@<printer> 'rm -rf /usr/share/klipper/klippy/extras/__pycache__/i8_7c*; 
   the odometer-checked purge decides whether a load worked.
 - **A dragging Nano spool makes the extruder slip** during the purge (no odometer pulses). Ask the owner to free the
   spool before suspecting the code.
-- **`[include i8_7c.cfg]` must be the last include in `printer.cfg`** (just above `SAVE_CONFIG`): our `[smart_flush]
-  restore_length: 20` only overrides the stock section if it comes after it.
+- **Screen loads poop twice by design:** the closed `quad_rack` lane-load flush extrudes 2 × 60 mm (3 × 20 mm, wipe,
+  repeat), probably from `Tn_extrude: 140` *(inferred)*. `[smart_flush] restore_length` does **not** affect it: it is
+  the purge after resuming a paused print. Don't shorten `Tn_extrude`: stock lane swaps mid-print likely use it.
 - **Keep load off the printer's host while it prints.** Don't poll by reading the whole `klippy.log` (often >10 MB)
   or run heavy SSH work mid-print. Host stalls during homing caused an MCU shutdown (key93 "Stepper too far in past")
   while a monitor did exactly that. Use `tail -c` on the log or query the Klipper socket, at most every 30 s.
