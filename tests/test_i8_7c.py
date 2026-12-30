@@ -408,6 +408,90 @@ class TestI8SevenColorBaseline(unittest.TestCase):
         self.assertEqual(addon.blade_to_nozzle, 30.0)
         self.assertEqual(addon.retract_before_cut, 25.0)
 
+    def test_overlap_and_warm_cut_options_save_time_and_preserve_safety(self):
+        # Warm mid-print swap: skips pre-cut chute detour, fast cut retract,
+        # overlaps cut->chute travel with unload, skips redundant post-load select
+        addon, _ = self.printer.build_addon({
+            'cut_retract_speed': 1800.0,
+            'travel_speed': 24000.0,
+            'skip_warm_chute_before_cut': True,
+            'overlap_chute_unload': True,
+            'skip_redundant_select': True,
+        })
+        t0 = self.printer.reactor.monotonic()
+        self._run_tool('T4')
+        elapsed_opt = self.printer.reactor.monotonic() - t0
+        self.assertEqual(addon.lane4_slot, 'B')
+        scripts = self.printer.gcode.scripts
+        self.assertNotIn('M109 S220', scripts)
+        self.assertIn('M83\nG1 E-50.00 F1800\nM400', scripts)
+        # Chute move queued without M400 so unload overlaps travel
+        self.assertIn('G90\nG1 X277.00 Y130.00 F24000', scripts)
+        # Stock T3 called twice (cut select + final _cmd_tool), not 3 times
+        self.assertEqual(self.printer.gcode.select_t3_calls, 2)
+        self.assertTrue(self.printer.sensor.enabled)
+        self.assertTrue(self.printer.odometer.enabled)
+        # Compare vs baseline: should be several seconds faster
+        p_base = FakePrinter()
+        try:
+            p_base.build_addon()
+            t_b = p_base.reactor.monotonic()
+            p_base.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_base.gcode.responses))
+            elapsed_base = p_base.reactor.monotonic() - t_b
+            self.assertLess(elapsed_opt, elapsed_base - 5.0)
+        finally:
+            p_base.cleanup()
+
+        # Cold nozzle with skip_warm_chute_before_cut=True MUST still move to
+        # chute and heat with M109 before cutting (never heat over bed/part)
+        p_cold = FakePrinter(start_temp=150.0)
+        try:
+            p_cold.extruder.target = 220.0
+            p_cold.build_addon({'skip_warm_chute_before_cut': True})
+            p_cold.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_cold.gcode.responses))
+            self.assertIn('M109 S220', p_cold.gcode.scripts)
+            chute_i = p_cold.gcode.scripts.index('G90\nG1 X277.00 Y130.00 F12000\nM400')
+            m109_i = p_cold.gcode.scripts.index('M109 S220')
+            cut_i = p_cold.gcode.scripts.index('BOX_MOVE_TO_CUT\nM400')
+            self.assertLess(chute_i, m109_i)
+            self.assertLess(m109_i, cut_i)
+        finally:
+            p_cold.cleanup()
+
+        # skip_warm_chute_before_cut + retract_before_cut_mm > 0 MUST still
+        # move to the chute before pre-cut retract/dwell (never ooze over part)
+        p_rbc = FakePrinter()
+        try:
+            p_rbc.build_addon({
+                'skip_warm_chute_before_cut': True,
+                'blade_to_nozzle_mm': 30.0,
+                'retract_before_cut_mm': 20.0,
+                'retract_before_cut_dwell': 0.5,
+            })
+            p_rbc.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_rbc.gcode.responses))
+            chute_i = p_rbc.gcode.scripts.index('G90\nG1 X277.00 Y130.00 F12000\nM400')
+            pre_i = p_rbc.gcode.scripts.index('M83\nG1 E-20.00 F1800\nM400')
+            self.assertLess(chute_i, pre_i)
+        finally:
+            p_rbc.cleanup()
+
+    def test_sensor_state_changing_during_m109_is_reread(self):
+        # Default behaviour: if filament clears during a long M109 heat,
+        # lane4_change re-reads the sensor after M109 and skips cut+unload.
+        self.printer.extruder.temperature = 140.0
+        addon, _ = self.printer.build_addon()
+
+        def pull_out_during_heat():
+            self.printer.bus.tip_pos['A'] = -150.0
+            self.printer.bus._update_sensor()
+
+        self.printer.gcode.on_m109 = pull_out_during_heat
+        self._run_tool('T4')
+        self.assertEqual(addon.lane4_slot, 'B')
+        self.assertNotIn('BOX_MOVE_TO_CUT\nM400', self.printer.gcode.scripts)
+        labels = [f['label'] for f in self.printer.bus.frames]
+        self.assertFalse(any(l.startswith('FAST_RETRACT_A') for l in labels))
+
 
 if __name__ == '__main__':
     unittest.main()

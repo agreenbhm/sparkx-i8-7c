@@ -585,6 +585,7 @@ class FakeGCode:
         self.stock_t3_same_time = 0.3
         self.cut_time = 6.5
         self.clean_time = 1.8
+        self.on_m109 = None
 
         # Register stock T3-T6 handlers
         for t in ('T3', 'T4', 'T5', 'T6'):
@@ -716,6 +717,8 @@ class FakeGCode:
                         ext.temperature = target
                     else:
                         self.printer.reactor.advance(0.2)
+                    if self.on_m109 is not None:
+                        self.on_m109()
         elif cmd == 'M104':
             for p in parts[1:]:
                 if p.upper().startswith('S'):

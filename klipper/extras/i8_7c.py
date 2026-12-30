@@ -120,6 +120,20 @@ class I8SevenColor:
         self.purge_mm = config.getfloat('purge_mm', 60., minval=0., maxval=300.)
         self.purge_speed = config.getfloat('purge_speed', 240., above=0.)
         self.cut_retract = config.getfloat('cut_retract_mm', 50., minval=0., maxval=100.)
+        self.cut_retract_speed = config.getfloat('cut_retract_speed', 600.,
+                                                 above=0.)
+        # True: when already at print temp and lane 4 holds filament, go
+        # straight to cut instead of detouring to the chute for M109 first.
+        self.skip_warm_chute_before_cut = config.getboolean(
+            'skip_warm_chute_before_cut', False)
+        # True: queue the cut->chute travel without M400 so it runs in
+        # parallel with nano_unload (M400 still runs before sync_load).
+        self.overlap_chute_unload = config.getboolean(
+            'overlap_chute_unload', False)
+        # True: skip redundant post-load go_chute move and _select_lane4 when
+        # the head is already at/headed to the chute and selector is on T1D.
+        self.skip_redundant_select = config.getboolean(
+            'skip_redundant_select', False)
         # optional pre-cut retract to pull hot filament out of the melt zone
         # before cutting only the deformed tip (0 = off, keeps today's cut).
         # Requires a measured blade_to_nozzle_mm and a >= 5 mm safety margin
@@ -760,8 +774,11 @@ class I8SevenColor:
         toolhead = self.printer.lookup_object('toolhead')
         extruder = self.printer.lookup_object('extruder')
         now = self.reactor.monotonic()
-        target = extruder.get_status(now).get('target', 0.)
+        ext_st = extruder.get_status(now)
+        target = ext_st.get('target', 0.)
+        cur_temp = ext_st.get('temperature', 0.)
         temp = target if target >= 180. else self.default_temp
+        warm_at_temp = (target >= 180. and abs(cur_temp - temp) <= 3.)
         chute_x, chute_y = self._chute_pos()
         printing = self._printing()
         old = self.lane4_slot
@@ -784,10 +801,17 @@ class I8SevenColor:
                 if not self.preload_per_swap and self.change_started_printing:
                     self._preload_held_off = True
             # wait (heat, Nano moves) over the chute, never over the bed/part
-            go_chute = ("G90\nG1 X%.2f Y%.2f F%.0f\nM400"
-                        % (chute_x, chute_y, self.travel_speed))
-            self._run(go_chute)
-            self._run("M109 S%.0f" % (temp,))
+            go_chute_async = ("G90\nG1 X%.2f Y%.2f F%.0f"
+                              % (chute_x, chute_y, self.travel_speed))
+            go_chute = go_chute_async + "\nM400"
+            at_or_going_chute = False
+            # Do not skip the chute detour when retract_before_cut is enabled
+            # (pre-cut retract/dwell must happen over the chute, not the part).
+            if not (self.skip_warm_chute_before_cut and warm_at_temp
+                    and not self.retract_before_cut and self._sensor()):
+                self._run(go_chute)
+                self._run("M109 S%.0f" % (temp,))
+                at_or_going_chute = True
             # 1. old filament out of the head: stock cut + retract
             #    (always: after a restart the selector state does not tell
             #    us whether lane 4's filament is still in the hot end; if it
@@ -806,8 +830,13 @@ class I8SevenColor:
                                            + self.retract_before_cut_dwell)
                         self._check_abort()
                 self._run("BOX_MOVE_TO_CUT\nM400")
-                self._run("M83\nG1 E-%.2f F600\nM400" % (self.cut_retract,))
-                self._run(go_chute)
+                self._run("M83\nG1 E-%.2f F%.0f\nM400"
+                          % (self.cut_retract, self.cut_retract_speed))
+                if self.overlap_chute_unload:
+                    self._run(go_chute_async)
+                else:
+                    self._run(go_chute)
+                at_or_going_chute = True
                 # 2. Nano parks the old slot behind the hub
                 self.nano_unload(old)
             self.lane4_slot = None
@@ -821,8 +850,14 @@ class I8SevenColor:
                 self.lane4_slot = slot
                 self._save_state()
                 # 4. select lane 4 and pull it in with the Nano pushing
-                self._run(go_chute)
-                self._select_lane4()
+                if self.skip_redundant_select and at_or_going_chute:
+                    if self.overlap_chute_unload:
+                        self._run("M400")
+                else:
+                    self._run(go_chute)
+                if not (self.skip_redundant_select
+                        and self._current_tnn() == LANE4_TNN):
+                    self._select_lane4()
                 clamped_before_sync = False
             except Exception:
                 if clamped_before_sync:
@@ -906,8 +941,11 @@ class I8SevenColor:
         toolhead = self.printer.lookup_object('toolhead')
         extruder = self.printer.lookup_object('extruder')
         now = self.reactor.monotonic()
-        target = extruder.get_status(now).get('target', 0.)
+        ext_st = extruder.get_status(now)
+        target = ext_st.get('target', 0.)
+        cur_temp = ext_st.get('temperature', 0.)
         temp = target if target >= 180. else self.default_temp
+        warm_at_temp = (target >= 180. and abs(cur_temp - temp) <= 3.)
         chute_x, chute_y = self._chute_pos()
         self.in_change = True
         self.change_started_printing = False

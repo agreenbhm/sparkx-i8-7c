@@ -153,7 +153,8 @@ with the new version before printing.
 Main settings in `i8_7c.cfg`: `wrap_tools`, `slot_t3`…`slot_t6` (tool → slot map), `purge_mm`, `sync_count`,
 `park_behind_mm`, `load_past_sensor_mm`, `fast_moves`. Opt-in swap tuning options (commented out in `i8_7c.cfg`,
 default keeps stock behavior): `trim_redundant_frames`, `sync_stop_each_round`, `sync_e_mm`, `sync_nano_mm`,
-`sync_e_speed`, `preload_per_swap`, and pre-cut tip retract (`blade_to_nozzle_mm`, `retract_before_cut_mm`,
+`sync_e_speed`, `preload_per_swap`, `cut_retract_speed`, `skip_warm_chute_before_cut`, `overlap_chute_unload`,
+`skip_redundant_select`, and pre-cut tip retract (`blade_to_nozzle_mm`, `retract_before_cut_mm`,
 `retract_before_cut_speed`, `retract_before_cut_dwell`). Before enabling `retract_before_cut_mm`, measure
 `blade_to_nozzle_mm` on your hotend *(inferred, untested)*: prefer measuring cutter-blade plane to nozzle orifice
 directly on the cold, powered-off hotend so the reading is never larger than the real distance; a hot dark-to-light
