@@ -150,6 +150,114 @@ class TestPostprocess(unittest.TestCase):
         self.assertEqual(len(advice), 1)
         self.assertIn('already optimal', advice[0])
 
+    def test_check_purge_e_formats_retract_netting_and_header_cap(self):
+        # Covers E-.8, E+.8, E.8, E-0.8, E5, E5., and absolute E with G92.
+        gcode = [
+            '; HEADER_BLOCK_START\n',
+            '; estimated printing time (normal mode) = 10m 0s\n',
+            '; HEADER_BLOCK_END\n',
+            ';LAYER_CHANGE\n',
+            'M83\n',
+            'T3\n',
+            ';TYPE:Outer wall\n',
+            'G1 X10 Y10 E5\n',
+            # Pre-toolchange retract E-.8 (signed leading dot) + unretract E+.8
+            # after T4 MUST net to 0.0 mm! Plus E.8 + E5. + E4.2 = 10.0 mm tower
+            # and E25.0 infill = 35.0 mm (~84.2 mm3 >= 80 OK).
+            'G1 E-.8\n',
+            'T4\n',
+            ';TYPE:Prime tower\n',
+            'G1 E+.8\n',
+            'G1 X15 E.8\n',
+            'G1 X18 E5.\n',
+            'G1 X20 E4.2\n',
+            ';TYPE:Sparse infill\n',
+            'G1 E-0.8\n',
+            'G1 E0.8\n',
+            'G1 X30 E25.0\n',
+            ';TYPE:Outer wall\n',
+            'G1 X40 E50.0\n',
+            ';LAYER_CHANGE\n',
+            # Absolute E with G92 E0, via T0 -> T5: only 5 mm tower (~12.0 mm3)
+            # before Inner wall -> WARN (< 80 mm3)
+            'M82\n',
+            'G92 E0\n',
+            'T0\n',
+            'G1 X10 E5\n',
+            'T5\n',
+            'G92 E0\n',
+            ';TYPE:Prime tower\n',
+            'G1 X20 E5.\n',
+            ';TYPE:Inner wall\n',
+            'G1 X30 E40.\n',
+            '; filament_colour = #FFFFFF;#000000;#FF0000;#00FF00;#0000FF;#FFFF00;#FF00FF\n',
+        ]
+        rep = self.pp.check_nano_purges(gcode, min_purge_mm3=80.0)
+        self.assertEqual(len(rep['swaps']), 2)
+        s1, s2 = rep['swaps']
+        self.assertEqual((s1['old'], s1['new'], s1['direct']), ('T3', 'T4', True))
+        self.assertAlmostEqual(s1['tower_mm'], 10.0, places=3)
+        self.assertAlmostEqual(s1['infill_mm'], 25.0, places=3)
+        self.assertAlmostEqual(s1['total_mm3'], 35.0 * self.pp.FILAMENT_AREA_MM2, places=2)
+        self.assertFalse(s1['below_limit'])
+
+        self.assertEqual((s2['old'], s2['new'], s2['direct']), ('T4', 'T5', False))
+        self.assertAlmostEqual(s2['tower_mm'], 5.0, places=3)
+        self.assertAlmostEqual(s2['infill_mm'], 0.0, places=3)
+        self.assertTrue(s2['below_limit'])
+        self.assertEqual(len(rep['warnings']), 1)
+
+        out, _, _, _ = self.pp.process(
+            gcode, 90, check_purge_flag=True, min_purge_mm3=80.0)
+        purge_lines = [l for l in out if l.startswith('; i8-7c-purge:')]
+        self.assertEqual(len(purge_lines), 3)
+        self.assertIn('starting guess', purge_lines[0])
+        self.assertIn('1 below limit', purge_lines[0])
+        self.assertIn('WARN swap #2', purge_lines[1])
+        self.assertIn('T4 (#0000FF) -> T5 (#FFFF00)', purge_lines[1])
+        self.assertIn('infill counts ALL infill', purge_lines[2])
+
+        # Header warning cap: 25 under-purged swaps -> only 20 WARN lines in
+        # G-code header + "and 5 more", while max_warnings=None gives all 25.
+        many = ['; HEADER_BLOCK_START\n', '; HEADER_BLOCK_END\n', 'M83\n', 'T3\n']
+        for i in range(25):
+            many.append(';LAYER_CHANGE\n')
+            many.append('T4\n' if i % 2 == 0 else 'T3\n')
+            many.append(';TYPE:Prime tower\n')
+            many.append('G1 X10 E2.\n')
+            many.append(';TYPE:Outer wall\n')
+            many.append('G1 X20 E10.\n')
+        many_rep = self.pp.check_nano_purges(many, min_purge_mm3=80.0)
+        self.assertEqual(len(many_rep['warnings']), 25)
+        hdr_lines = self.pp.format_purge_report(many_rep)
+        hdr_warns = [l for l in hdr_lines if 'WARN swap #' in l]
+        self.assertEqual(len(hdr_warns), 20)
+        self.assertTrue(any('and 5 more warnings' in l for l in hdr_lines))
+        full_lines = self.pp.format_purge_report(many_rep, max_warnings=None)
+        full_warns = [l for l in full_lines if 'WARN swap #' in l]
+        self.assertEqual(len(full_warns), 25)
+
+    def test_chute_free_orca_preset_differs_only_in_expected_keys(self):
+        import json
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        proc_dir = os.path.join(repo_root, 'slicer', 'orca', 'presets', 'process')
+        std_path = os.path.join(proc_dir, '0.20mm Standard @SPARKX i8 (i8-7c).json')
+        cf_path = os.path.join(proc_dir, '0.20mm Standard Chute-Free @SPARKX i8 (i8-7c).json')
+        with open(std_path) as f:
+            std = json.load(f)
+        with open(cf_path) as f:
+            cf = json.load(f)
+        self.assertEqual(std['flush_into_infill'], '0')
+        self.assertEqual(cf['flush_into_infill'], '1')
+        self.assertEqual(cf['enable_prime_tower'], '1')
+        self.assertEqual(cf['flush_into_objects'], '0')
+        self.assertEqual(cf['flush_into_support'], '0')
+        allowed_diff = {'name', 'print_settings_id', 'flush_into_infill',
+                        'enable_prime_tower'}
+        all_keys = set(std.keys()) | set(cf.keys())
+        diff_keys = {k for k in all_keys if std.get(k) != cf.get(k)}
+        self.assertEqual(diff_keys, allowed_diff)
+
 
 if __name__ == '__main__':
     unittest.main()
