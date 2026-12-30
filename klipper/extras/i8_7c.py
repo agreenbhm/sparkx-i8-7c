@@ -274,6 +274,9 @@ class I8SevenColor:
                 ('SEVENC_BENCH_RETRACT', self.cmd_BENCH_RETRACT,
                  "i8-7c bench: Nano fast retract SLOT MM, report wheel "
                  "distance/time"),
+                ('SEVENC_BENCH_PUSH', self.cmd_BENCH_PUSH,
+                 "i8-7c bench: test fast_push across SLOTS, SPEEDS and "
+                 "REPEAT at the chute (idle only)"),
                 ('SEVENC_ENGAGE', self.cmd_ENGAGE,
                  "i8-7c: pull the lane-4 slot (at the lane drive) into the "
                  "nozzle: sync load + purge [SLOT=A-D]")):
@@ -677,7 +680,7 @@ class I8SevenColor:
             return
         if outcome in st:
             st[outcome] += 1
-        if outcome in ('late_start', 'late_stop', 'no_grip'):
+        if outcome in ('late_start', 'late_stop', 'no_grip', 'fallback'):
             self._fast_push_consec_fails += 1
             if (self.fast_push_max_failures > 0
                     and not self._fast_push_disabled_for_print
@@ -2025,6 +2028,283 @@ class I8SevenColor:
                   t_move, abs(samples[-1]) / t_move if samples else 0, samples))
         logging.info(msg)
         gcmd.respond_info(msg)
+
+    def _bench_push_summary(self, speeds, results):
+        """Format per-speed summary table, fastest zero-miss speed, overall
+        latency min/median/max, and plain fast_push vs slow-sync verdict."""
+        lines = ["i8-7c bench push summary:"]
+        best_speed = None
+        all_acks = [r['t_ack'] for r in results]
+        all_delays = [r['start_delay'] for r in results]
+        for spd in speeds:
+            rs = [r for r in results if abs(r['speed'] - spd) < 1e-6]
+            if not rs:
+                continue
+            n = len(rs)
+            ok = sum(1 for r in rs if r['passed'])
+            late = sum(1 for r in rs if r['late_stop'])
+            weak = sum(1 for r in rs if r['grip'] == 'WEAK')
+            no_grip = sum(1 for r in rs if r['grip'] == 'NO')
+            avg_t = sum(r['seconds'] for r in rs) / n
+            avg_p = sum(r['seen'] for r in rs) / n
+            max_ws = max(r['worst_surplus'] for r in rs)
+            acks = [r['t_ack'] for r in rs]
+            delays = [r['start_delay'] for r in rs]
+            lines.append(
+                "  speed=%4.1fmm/s  ok=%d/%d  late=%d  weak=%d  no_grip=%d  "
+                "avg_pulses=%.1f  avg_time=%.1fs  ack(min/med/max)=%ss  "
+                "start_delay(min/med/max)=%ss  max_worst37_surplus=%.1fmm"
+                % (spd, ok, n, late, weak, no_grip, avg_p, avg_t,
+                   self._fmt_mmm(acks), self._fmt_mmm(delays), max_ws))
+            if ok == n and (best_speed is None or spd > best_speed):
+                best_speed = spd
+        if best_speed is not None:
+            lines.append(
+                "  fastest zero-miss speed: %.1f mm/s" % (best_speed,))
+        else:
+            lines.append(
+                "  fastest zero-miss speed: none (every tested speed had "
+                "misses or late stops)")
+        lines.append(
+            "  overall stop_ack(min/med/max)=%ss  "
+            "start_delay(min/med/max)=%ss"
+            % (self._fmt_mmm(all_acks), self._fmt_mmm(all_delays)))
+        if (best_speed is not None and all_acks
+                and max(all_acks) <= self.fast_push_max_stop_latency + 1e-6):
+            lines.append(
+                "  verdict: fast_push at %.1f mm/s is expected to be faster "
+                "than slow sync at measured latency (max ack %.2fs <= %.2fs "
+                "limit)."
+                % (best_speed, max(all_acks),
+                   self.fast_push_max_stop_latency))
+        else:
+            max_a = max(all_acks) if all_acks else 0.
+            lines.append(
+                "  verdict: slow sync is expected to be faster and more "
+                "reliable than fast_push at measured latency/grab results "
+                "(max ack %.2fs, limit %.2fs)."
+                % (max_a, self.fast_push_max_stop_latency))
+        lines.append(
+            "  note: idle bus latency may be lower than in-print latency; "
+            "check SEVENC_STATUS after a real print.")
+        return "\n".join(lines), best_speed
+
+    def cmd_BENCH_PUSH(self, gcmd):
+        """Bench-test fast_push across SLOTS, SPEEDS and REPEAT with real
+        swaps at the chute (always purges at the chute; idle only)."""
+        self._idle_check(gcmd)
+        if not self.fast_moves:
+            raise gcmd.error("i8-7c: SEVENC_BENCH_PUSH requires fast_moves: True")
+        if self.purge_mm <= 0.:
+            raise gcmd.error("i8-7c: SEVENC_BENCH_PUSH requires purge_mm > 0")
+        odo = self._odometer()
+        if odo is None:
+            raise gcmd.error(
+                "i8-7c: SEVENC_BENCH_PUSH requires lane-4 odometer (%s)"
+                % (self.odometer_name,))
+        if self._sensor() and self.lane4_slot is None:
+            raise gcmd.error(
+                "i8-7c: lane 4 holds filament but its slot is unknown: "
+                "run SEVENC_SET_SLOT first")
+        try:
+            self._check_fast_push_runtime()
+        except self._config_error as e:
+            raise gcmd.error(str(e))
+        raw_slots = gcmd.get('SLOTS', 'ABCD').strip().upper()
+        slots = []
+        for c in raw_slots:
+            if c not in SLOTS:
+                raise gcmd.error(
+                    "i8-7c: SLOTS must contain only A-D (got %r)" % (raw_slots,))
+            if c not in slots:
+                slots.append(c)
+        if not slots:
+            raise gcmd.error("i8-7c: SLOTS must not be empty")
+        raw_speeds = gcmd.get('SPEEDS', '30').strip()
+        speeds = []
+        for tok in raw_speeds.split(','):
+            tok = tok.strip()
+            if not tok:
+                continue
+            try:
+                spd = float(tok)
+            except ValueError:
+                raise gcmd.error(
+                    "i8-7c: invalid speed %r in SPEEDS" % (tok,))
+            if spd < 5. or spd > 40.:
+                raise gcmd.error(
+                    "i8-7c: speed %.1f out of range [5, 40] mm/s" % (spd,))
+            if spd > self.fast_rate:
+                raise gcmd.error(
+                    "i8-7c: speed %.1f mm/s exceeds fast_rate (%.1f mm/s)"
+                    % (spd, self.fast_rate))
+            speeds.append(spd)
+        if not speeds:
+            raise gcmd.error("i8-7c: SPEEDS must not be empty")
+        repeat = gcmd.get_int('REPEAT', 2, minval=1, maxval=20)
+        extruder = self.printer.lookup_object('extruder')
+        toolhead = self.printer.lookup_object('toolhead')
+        now = self.reactor.monotonic()
+        orig_target = extruder.get_status(now).get('target', 0.)
+        default_t = orig_target if orig_target >= 180. else self.default_temp
+        temp = gcmd.get_float('TEMP', default_t, minval=180., maxval=300.)
+        chute_x, chute_y = self._chute_pos()
+        go_chute = ("G90\nG1 X%.2f Y%.2f F%.0f\nM400"
+                    % (chute_x, chute_y, self.travel_speed))
+
+        total_swaps = len(speeds) * repeat * len(slots)
+        est_min = total_swaps * 42. / 60.
+        est_mm = total_swaps * (self.blade_to_gears + self.purge_mm)
+        est_g = est_mm * 2.405 * 1.24 / 1000.
+        gcmd.respond_info(
+            "i8-7c bench push plan: %d swaps (%d speed(s) x %d repeat(s) x "
+            "%d slot(s)), est. ~%.1f min, ~%.0f mm filament (~%.1f g PLA) "
+            "at chute (note: cannot be cancelled mid-run except emergency stop)"
+            % (total_swaps, len(speeds), repeat, len(slots),
+               est_min, est_mm, est_g))
+
+        results = []
+        state_saved = False
+        muted = False
+        preload_off = False
+        heated = False
+        consec_no_grip = 0
+        self.in_change = True
+        self.change_started_printing = False
+        try:
+            homed = toolhead.get_status(self.reactor.monotonic()).get(
+                'homed_axes', '')
+            if not all(a in homed for a in 'xyz'):
+                self._run("G28")
+            self._run("SAVE_GCODE_STATE NAME=SEVENC_BENCH_PUSH\nM400")
+            state_saved = True
+            self._mute_lane4()
+            muted = True
+            self._preload(False)
+            preload_off = True
+            self._run(go_chute)
+            heated = True
+            self._run("M109 S%.0f" % (temp,))
+            expect = self.purge_mm * self.purge_pulses_per_mm
+            half_expect = expect / 2.
+            d_fast_room = self.blade_to_gears - self.fast_push_approach_mm
+            for spd in speeds:
+                for _ in range(repeat):
+                    order = list(slots)
+                    if len(order) > 1 and self.lane4_slot in order:
+                        idx = order.index(self.lane4_slot)
+                        order = order[idx + 1:] + order[:idx + 1]
+                    for slot in order:
+                        t_att0 = self.reactor.monotonic()
+                        if self._sensor():
+                            old = self.lane4_slot
+                            if old is None:
+                                raise ChangeError(
+                                    "lane 4 holds filament but its slot is "
+                                    "unknown")
+                            self._select_lane4()
+                            self._run("BOX_MOVE_TO_CUT\nM400")
+                            self._run("M83\nG1 E-%.2f F%.0f\nM400"
+                                      % (self.cut_retract,
+                                         self.cut_retract_speed))
+                            self._run(go_chute)
+                            self.nano_unload(old)
+                            self.lane4_slot = None
+                            self._save_state()
+                        self._run(go_chute)
+                        self._select_lane4()
+                        fp = self._fast_push_load(slot, speed=spd)
+                        if fp['fallback']:
+                            raise ChangeError(
+                                "slot %s at %.1f mm/s: %s (jam/no sensor)"
+                                % (slot, spd, fp['reason']))
+                        if not fp['late_stop']:
+                            fast_rem = max(0., d_fast_room - fp['ext_total_mm'])
+                            slow_to_blade = max(
+                                0., self.blade_to_gears - fp['ext_total_mm']
+                                - fast_rem)
+                            if fast_rem > 0.:
+                                self._run("M83\nG1 E%.2f F%.0f\nM400"
+                                          % (fast_rem, spd * 60.))
+                            if slow_to_blade > 0.:
+                                self._run("M83\nG1 E%.2f F%.0f\nM400"
+                                          % (slow_to_blade, self.purge_speed))
+                        # Always purge at the chute and judge grip on this
+                        # extruder-only segment (Nano stopped and released).
+                        p0 = odo.get_pulse_count()
+                        self._run("M83\nG1 E%.2f F%.0f\nM400"
+                                  % (self.purge_mm, self.purge_speed))
+                        self.reactor.pause(self.reactor.monotonic() + 0.8)
+                        seen = (odo.get_pulse_count() - p0) & 0xffffffff
+                        if self.min_purge_pulses and seen < self.min_purge_pulses:
+                            grip = 'NO'
+                        elif expect > 0. and seen < half_expect:
+                            grip = 'WEAK'
+                        else:
+                            grip = 'YES'
+                        if grip != 'NO':
+                            self._run("BOX_NOZZLE_CLEAN\nM400")
+                            consec_no_grip = 0
+                        else:
+                            consec_no_grip += 1
+                        dt = self.reactor.monotonic() - t_att0
+                        passed = (grip == 'YES') and not fp['late_stop']
+                        rec = {
+                            'slot': slot,
+                            'speed': spd,
+                            'expected': expect,
+                            'seen': seen,
+                            'grip': grip,
+                            'grabbed': grip != 'NO',
+                            'late_start': fp['late_start'],
+                            'late_stop': fp['late_stop'],
+                            'passed': passed,
+                            't_ack': fp['t_ack'],
+                            'start_delay': fp['start_delay'],
+                            'surplus': fp['surplus_mm'],
+                            'worst_surplus': fp['worst_surplus_mm'],
+                            'seconds': dt,
+                        }
+                        results.append(rec)
+                        late_tag = (
+                            'LATE_START' if fp['late_start'] else
+                            ('LATE_STOP' if fp['late_stop'] else 'OK'))
+                        gcmd.respond_info(
+                            "i8-7c bench push: slot=%s speed=%.1fmm/s "
+                            "pulses=%d/%.1f grabbed=%s timing=%s ack=%.3fs "
+                            "start_delay=%.3fs surplus=%.1fmm worst37=%.1fmm "
+                            "time=%.1fs"
+                            % (slot, spd, seen, expect, grip, late_tag,
+                               fp['t_ack'], fp['start_delay'],
+                               fp['surplus_mm'], fp['worst_surplus_mm'], dt))
+                        if consec_no_grip >= 3:
+                            raise ChangeError(
+                                "3 consecutive ungripped attempts -- stopping "
+                                "to avoid grinding standing filament")
+        except ChangeError as e:
+            if results:
+                summary, _ = self._bench_push_summary(speeds, results)
+                gcmd.respond_info(summary)
+            raise gcmd.error("i8-7c bench push stopped on error: %s" % (e,))
+        finally:
+            self.in_change = False
+            if heated:
+                try:
+                    self._run("M104 S%.0f" % (orig_target,))
+                except Exception:
+                    logging.exception("i8_7c: restoring nozzle target failed")
+            if preload_off:
+                self._preload(True)
+                self._preload_held_off = False
+            if muted:
+                self._unmute_lane4()
+            if state_saved:
+                try:
+                    self._run("RESTORE_GCODE_STATE NAME=SEVENC_BENCH_PUSH")
+                except Exception:
+                    logging.exception("i8_7c: restore after bench push failed")
+        summary, _ = self._bench_push_summary(speeds, results)
+        gcmd.respond_info(summary)
 
     def cmd_NANO_UNLOAD_ALL(self, gcmd):
         """Pull every slot back towards the Nano and release it so the

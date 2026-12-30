@@ -1363,6 +1363,231 @@ class TestI8SevenColorBaseline(unittest.TestCase):
         finally:
             p3.cleanup()
 
+        # Case D: fallback (straight feed reject / timeout) counts toward
+        # consecutive failures too!
+        p4 = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                         extrude_accel=500.0)
+        try:
+            p4.bus.straight_feed_reject = True
+            addon4, _ = p4.build_addon(opts_ok_slow, initial_slot='A')
+            p4.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p4.gcode.responses))
+            self.assertFalse(addon4._fast_push_disabled_for_print)
+            p4.gcode.commands['T5'](FakeGCodeCommand('T5', {}, p4.gcode.responses))
+            self.assertTrue(addon4._fast_push_disabled_for_print)
+            self.assertEqual(addon4._fp_print_stats['fallback'], 2)
+        finally:
+            p4.cleanup()
+
+    def test_bench_push_refusals_and_failing_g28(self):
+        # 1. Refused while printing or paused
+        for st in ('printing', 'paused'):
+            p = FakePrinter(print_state=st)
+            try:
+                addon, _ = p.build_addon({'purge_mm': 30.0})
+                with self.assertRaises(FakeGCodeCommand.error):
+                    addon.cmd_BENCH_PUSH(
+                        FakeGCodeCommand('SEVENC_BENCH_PUSH', {}, p.gcode.responses))
+            finally:
+                p.cleanup()
+
+        # 2. Refused when speed > fast_rate, fast_moves=False, unknown slot, or missing odometer
+        p2 = FakePrinter(print_state='standby')
+        try:
+            addon, _ = p2.build_addon({'purge_mm': 30.0, 'fast_rate': 30.0},
+                                      initial_slot='A')
+            with self.assertRaises(FakeGCodeCommand.error):
+                addon.cmd_BENCH_PUSH(FakeGCodeCommand(
+                    'SEVENC_BENCH_PUSH', {'SPEEDS': '10,35'}, p2.gcode.responses))
+            addon.lane4_slot = None
+            with self.assertRaises(FakeGCodeCommand.error):
+                addon.cmd_BENCH_PUSH(FakeGCodeCommand(
+                    'SEVENC_BENCH_PUSH', {}, p2.gcode.responses))
+        finally:
+            p2.cleanup()
+
+        p3 = FakePrinter(print_state='standby')
+        try:
+            del p3._objects['filament_odometer position_4']
+            addon, _ = p3.build_addon({'purge_mm': 30.0}, initial_slot='A')
+            with self.assertRaises(FakeGCodeCommand.error):
+                addon.cmd_BENCH_PUSH(FakeGCodeCommand(
+                    'SEVENC_BENCH_PUSH', {}, p3.gcode.responses))
+        finally:
+            p3.cleanup()
+
+        p4 = FakePrinter(print_state='standby')
+        try:
+            addon, _ = p4.build_addon({'purge_mm': 30.0, 'fast_moves': False},
+                                      initial_slot='A')
+            with self.assertRaises(FakeGCodeCommand.error):
+                addon.cmd_BENCH_PUSH(FakeGCodeCommand(
+                    'SEVENC_BENCH_PUSH', {}, p4.gcode.responses))
+        finally:
+            p4.cleanup()
+
+        # 3. Failing G28 MUST NOT leave in_change=True or break sensor/odometer
+        p5 = FakePrinter(print_state='standby', start_temp=25.0)
+        try:
+            p5.extruder.target = 0.0
+            p5.toolhead.homed_axes = ''
+            p5.gcode.fail_g28 = True
+            addon5, _ = p5.build_addon({'purge_mm': 30.0}, initial_slot='A')
+            with self.assertRaises(RuntimeError):
+                addon5.cmd_BENCH_PUSH(FakeGCodeCommand(
+                    'SEVENC_BENCH_PUSH', {'SLOTS': 'AB', 'REPEAT': '1'},
+                    p5.gcode.responses))
+            self.assertFalse(addon5.in_change)
+            self.assertTrue(p5.sensor.enabled)
+            self.assertTrue(p5.odometer.enabled)
+            self.assertEqual(p5.extruder.target, 0.0)
+        finally:
+            p5.cleanup()
+
+    def test_bench_push_defaults_chute_plan_and_target_restore(self):
+        # Default SPEEDS=30, REPEAT=2, SLOTS=ABCD -> 8 swaps; starts from cold
+        # target=0 and restores nozzle target=0 on success; always purges at chute.
+        p = FakePrinter(print_state='standby', start_temp=25.0,
+                        initial_tnn='T1D', buffer_time_start=0.25,
+                        extrude_accel=500.0)
+        try:
+            p.extruder.target = 0.0
+            p.bus.straight_stop_delay = 0.20
+            addon, _ = p.build_addon({
+                'purge_mode': 'slicer',
+                'purge_mm': 30.0,
+                'fast_push': True,
+                'blade_to_nozzle_mm': 30.0,
+                'retract_before_cut_mm': 20.0,
+            }, initial_slot='A')
+            addon.cmd_BENCH_PUSH(FakeGCodeCommand(
+                'SEVENC_BENCH_PUSH', {}, p.gcode.responses))
+
+            # Plan printed before moving anything (8 swaps = 1 speed x 2 repeats x 4 slots)
+            plan_lines = [m for m in p.gcode.responses
+                          if m.startswith('i8-7c bench push plan:')]
+            self.assertEqual(len(plan_lines), 1)
+            self.assertIn('8 swaps', plan_lines[0])
+            self.assertIn('cannot be cancelled', plan_lines[0])
+            att_lines = [m for m in p.gcode.responses
+                         if m.startswith('i8-7c bench push: ')]
+            self.assertEqual(len(att_lines), 8)
+            for line in att_lines:
+                self.assertIn('grabbed=YES', line)
+            summary = [m for m in p.gcode.responses
+                       if m.startswith('i8-7c bench push summary:')][0]
+            self.assertIn('fastest zero-miss speed: 30.0 mm/s', summary)
+            self.assertIn('weak=0  no_grip=0', summary)
+            self.assertIn('ack(min/med/max)=', summary)
+            self.assertIn('start_delay(min/med/max)=', summary)
+            self.assertIn('idle bus latency may be lower than in-print', summary)
+            self.assertIn('expected to be faster than slow sync', summary)
+            # Always purged at chute and restored target=0
+            self.assertTrue(any('X277' in s for s in p.gcode.scripts))
+            self.assertEqual(p.extruder.target, 0.0)
+            self.assertIn('M104 S0', p.gcode.scripts)
+            self.assertFalse(addon.in_change)
+            self.assertIsNone(p.bus.clamped_slot)
+            self.assertTrue(p.sensor.enabled)
+            self.assertTrue(p.odometer.enabled)
+            self.assertTrue(p.bus.preload_enabled)
+            self.assertFalse(p.gcode.relative_e)
+        finally:
+            p.cleanup()
+
+    def test_bench_push_weak_grip_late_stop_consec_misses_and_jam_restore(self):
+        # 1. Weak grip (3 of 9 expected pulses, 2 <= 3 < 4.5): reported WEAK,
+        #    NOT counted as ok/pass!
+        p_weak = FakePrinter(print_state='standby', start_temp=200.0,
+                             buffer_time_start=0.25, extrude_accel=500.0)
+        try:
+            p_weak.extruder.target = 200.0
+            p_weak.bus.straight_stop_delay = 0.20
+            p_weak.bus.grab_pulse_scale = 0.33  # 30*0.3*0.33 = ~3 pulses (< 4.5)
+            addon_w, _ = p_weak.build_addon({'purge_mm': 30.0}, initial_slot='A')
+            addon_w.cmd_BENCH_PUSH(FakeGCodeCommand('SEVENC_BENCH_PUSH', {
+                'SLOTS': 'AB', 'SPEEDS': '30', 'REPEAT': '1',
+            }, p_weak.gcode.responses))
+            att_lines = [m for m in p_weak.gcode.responses
+                         if m.startswith('i8-7c bench push: ')]
+            self.assertEqual(len(att_lines), 2)
+            self.assertTrue(all('grabbed=WEAK' in l for l in att_lines))
+            summary = [m for m in p_weak.gcode.responses
+                       if m.startswith('i8-7c bench push summary:')][0]
+            self.assertIn('ok=0/2', summary)
+            self.assertIn('weak=2  no_grip=0', summary)
+            self.assertIn('fastest zero-miss speed: none', summary)
+            # Restores prior target (200)
+            self.assertEqual(p_weak.extruder.target, 200.0)
+        finally:
+            p_weak.cleanup()
+
+        # 2. Late stop (0.6 s): NEVER counted as ok/pass; verdict advises slow sync
+        p1 = FakePrinter(print_state='standby', buffer_time_start=0.25,
+                         extrude_accel=500.0)
+        try:
+            p1.bus.straight_stop_delay = 0.60
+            addon1, _ = p1.build_addon({'purge_mm': 30.0}, initial_slot='A')
+            addon1.cmd_BENCH_PUSH(FakeGCodeCommand('SEVENC_BENCH_PUSH', {
+                'SLOTS': 'AB', 'SPEEDS': '20,30', 'REPEAT': '1',
+            }, p1.gcode.responses))
+            summary = [m for m in p1.gcode.responses
+                       if m.startswith('i8-7c bench push summary:')][0]
+            self.assertIn('fastest zero-miss speed: none', summary)
+            self.assertIn('late=2  weak=0  no_grip=0', summary)
+            self.assertIn('slow sync is expected to be faster', summary)
+        finally:
+            p1.cleanup()
+
+        # 3. 3 consecutive ungripped attempts -> stops automatically & restores target=0
+        p_miss = FakePrinter(print_state='standby', start_temp=25.0,
+                             buffer_time_start=0.25, extrude_accel=500.0)
+        try:
+            p_miss.extruder.target = 0.0
+            p_miss.bus.extruder_gripped = False
+            addon_m, _ = p_miss.build_addon({'purge_mm': 30.0}, initial_slot='A')
+            with self.assertRaises(FakeGCodeCommand.error) as ctx:
+                addon_m.cmd_BENCH_PUSH(FakeGCodeCommand('SEVENC_BENCH_PUSH', {
+                    'SLOTS': 'ABCD', 'SPEEDS': '30', 'REPEAT': '2',
+                }, p_miss.gcode.responses))
+            self.assertIn('3 consecutive ungripped', str(ctx.exception))
+            att_lines = [m for m in p_miss.gcode.responses
+                         if m.startswith('i8-7c bench push: ')]
+            self.assertEqual(len(att_lines), 3)
+            self.assertEqual(p_miss.extruder.target, 0.0)
+            self.assertFalse(addon_m.in_change)
+            self.assertTrue(p_miss.sensor.enabled)
+            self.assertTrue(p_miss.odometer.enabled)
+            self.assertTrue(p_miss.bus.preload_enabled)
+        finally:
+            p_miss.cleanup()
+
+        # 4. Jam-like error (sensor never triggers) stops immediately, restores target=0
+        p2 = FakePrinter(print_state='standby', start_temp=25.0,
+                         buffer_time_start=0.25, extrude_accel=500.0)
+        try:
+            p2.extruder.target = 0.0
+            p2.bus.straight_no_sensor = True
+            addon2, _ = p2.build_addon({
+                'purge_mm': 30.0,
+                'fast_load_timeout': 3.0,
+            }, initial_slot='A')
+            with self.assertRaises(FakeGCodeCommand.error) as ctx:
+                addon2.cmd_BENCH_PUSH(FakeGCodeCommand('SEVENC_BENCH_PUSH', {
+                    'SLOTS': 'ABCD', 'SPEEDS': '20,30', 'REPEAT': '2',
+                }, p2.gcode.responses))
+            self.assertIn('stopped on error', str(ctx.exception))
+            self.assertIsNone(addon2.lane4_slot)
+            self.assertEqual(p2.extruder.target, 0.0)
+            self.assertFalse(addon2.in_change)
+            self.assertIsNone(p2.bus.clamped_slot)
+            self.assertIsNone(p2.bus.straight_active)
+            self.assertTrue(p2.sensor.enabled)
+            self.assertTrue(p2.odometer.enabled)
+            self.assertTrue(p2.bus.preload_enabled)
+            self.assertFalse(p2.gcode.relative_e)
+        finally:
+            p2.cleanup()
+
 
 if __name__ == '__main__':
     unittest.main()

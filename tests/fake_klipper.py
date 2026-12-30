@@ -393,6 +393,7 @@ class FakeNanoBus:
         self.fail_grab_attempts = 0
         self.grab_attempts = 0
         self._attempt_counted = False
+        self.grab_pulse_scale = 1.0
 
         # Fault injection knobs
         self.reject_next_feeds = 0
@@ -645,6 +646,7 @@ class FakeGCode:
         self.cut_time = 6.5
         self.clean_time = 1.8
         self.on_m109 = None
+        self.fail_g28 = False
 
         # Register stock T3-T6 handlers
         for t in ('T3', 'T4', 'T5', 'T6'):
@@ -725,6 +727,8 @@ class FakeGCode:
         elif cmd == 'M83':
             self.relative_e = True
         elif cmd == 'G28':
+            if self.fail_g28:
+                raise RuntimeError("injected G28 homing error")
             th.wait_moves()
             self.printer.reactor.advance(15.0)
             th.homed_axes = 'xyz'
@@ -777,7 +781,7 @@ class FakeGCode:
                     if bus.grab_attempts <= bus.fail_grab_attempts:
                         pass  # failed grab -> 0 odometer pulses
                     elif bus.extruder_gripped and odo is not None:
-                        odo.add_mm(de)
+                        odo.add_mm(de * bus.grab_pulse_scale)
                     if bus.pause_on_phase == 'slicer_fill':
                         ps.state = 'paused'
                 elif odo is not None:
