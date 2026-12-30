@@ -93,6 +93,11 @@ class I8SevenColor:
         # between nano_load and sync_load on the same slot
         self.trim_redundant_frames = config.getboolean(
             'trim_redundant_frames', False)
+        # True: toggle Nano auto-preload off/on around every swap (today).
+        # False: keep it off across swaps while printing, restore when print
+        # pauses/ends or on any swap error.
+        self.preload_per_swap = config.getboolean('preload_per_swap', True)
+        self._preload_held_off = False
         # measuring-wheel distance checks (each read can take ~6 s on a busy bus)
         self.verify_wheel = config.getboolean('verify_wheel', False)
         # lane-4 odometer pulses required during the purge (0 = no check)
@@ -179,6 +184,9 @@ class I8SevenColor:
         # make sure auto-preload is on after any interrupted changeover
         self.reactor.register_timer(self._startup_preload,
                                     self.reactor.monotonic() + 20.)
+        if not self.preload_per_swap:
+            self.reactor.register_timer(self._preload_restore_timer,
+                                        self.reactor.monotonic() + 5.)
         if self.wrap_tools:
             for tool in ('T3', 'T4', 'T5', 'T6'):
                 self.orig_tools[tool] = self.gcode.register_command(tool, None)
@@ -189,9 +197,20 @@ class I8SevenColor:
 
     def _startup_preload(self, eventtime):
         if self._nano_ok():
-            self._preload(True)
+            if not self._preload_held_off and not self.in_change:
+                self._preload(True)
             return self.reactor.NEVER
         return eventtime + 10.
+
+    def _preload_restore_timer(self, eventtime):
+        try:
+            if (self._preload_held_off and not self.in_change
+                    and self._print_state() != 'printing'):
+                self._preload(True)
+                self._preload_held_off = False
+        except Exception:
+            logging.exception("i8_7c: preload restore failed")
+        return eventtime + 5.
 
     def _box_print_timer(self, eventtime):
         # Stock firmware enables "box print" on every Nano attach, which
@@ -729,13 +748,17 @@ class I8SevenColor:
             self._run("G28")
         self._run("SAVE_GCODE_STATE NAME=SEVENC_CHANGE\nM400")
         start = toolhead.get_position()
+        failed = False
         try:
             gcmd.respond_info("i8-7c: lane 4 %s -> %s" % (old or '?', slot))
             if printing and self.z_hop:
                 self._run("G91\nG1 Z%.2f F600\nG90" % (self.z_hop,))
             # lane-4 sensor goes empty on purpose: mute runout + air-print
             self._mute_lane4()
-            self._preload(False)
+            if self.preload_per_swap or not self._preload_held_off:
+                self._preload(False)
+                if not self.preload_per_swap and self.change_started_printing:
+                    self._preload_held_off = True
             # wait (heat, Nano moves) over the chute, never over the bed/part
             go_chute = ("G90\nG1 X%.2f Y%.2f F%.0f\nM400"
                         % (chute_x, chute_y, self.travel_speed))
@@ -780,15 +803,20 @@ class I8SevenColor:
             self._grab_and_purge(slot, gcmd)
             self._run("BOX_NOZZLE_CLEAN\nM400")
         except Exception:
+            failed = True
             try:
                 self._run("RESTORE_GCODE_STATE NAME=SEVENC_CHANGE")
             except Exception:
                 logging.exception("i8_7c: restore after failed change")
             raise
         finally:
+            started_printing = self.change_started_printing
             self.in_change = False
             self.change_started_printing = False
-            self._preload(True)
+            if (self.preload_per_swap or failed or not started_printing
+                    or self._print_state() != 'printing'):
+                self._preload(True)
+                self._preload_held_off = False
             self._unmute_lane4()
         # 6. back to where we were (XY at hop height, then Z)
         if printing:

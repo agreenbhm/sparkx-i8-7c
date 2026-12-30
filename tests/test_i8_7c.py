@@ -320,6 +320,45 @@ class TestI8SevenColorBaseline(unittest.TestCase):
         finally:
             p3.cleanup()
 
+    def test_preload_per_swap_false_saves_frames_and_restores_on_end_or_fail(self):
+        addon, _ = self.printer.build_addon({
+            'trim_redundant_frames': True,
+            'sync_stop_each_round': False,
+            'sync_count': 1,
+            'sync_e_mm': 35.0,
+            'sync_nano_mm': 36,
+            'preload_per_swap': False,
+        })
+        # First swap sends PRELOAD_OFF once and leaves preload off while printing
+        self._run_tool('T4')
+        self.assertFalse(self.printer.bus.preload_enabled)
+        self.assertEqual(len(self.printer.bus.frames), 11)
+        # Second swap during same print sends 0 preload frames (10 frames total)
+        self.printer.bus.frames.clear()
+        self._run_tool('T5')
+        self.assertEqual(addon.lane4_slot, 'C')
+        self.assertEqual(len(self.printer.bus.frames), 10)
+        labels = [f['label'] for f in self.printer.bus.frames]
+        self.assertNotIn('PRELOAD_OFF', labels)
+        self.assertNotIn('PRELOAD_ON', labels)
+        # When print finishes, timer restores auto-preload on
+        self.printer.print_stats.state = 'complete'
+        self.printer.reactor.advance(10.0)
+        self.printer.reactor.run_due_timers()
+        self.assertTrue(self.printer.bus.preload_enabled)
+
+        # On swap failure, preload is restored immediately in finally
+        p2 = FakePrinter()
+        try:
+            addon2, _ = p2.build_addon({'preload_per_swap': False})
+            p2.bus.fail_grab_attempts = 2
+            gcmd = FakeGCodeCommand('T4', {}, p2.gcode.responses)
+            p2.gcode.commands['T4'](gcmd)
+            self.assertEqual(p2.print_stats.state, 'paused')
+            self.assertTrue(p2.bus.preload_enabled)
+        finally:
+            p2.cleanup()
+
 
 if __name__ == '__main__':
     unittest.main()
