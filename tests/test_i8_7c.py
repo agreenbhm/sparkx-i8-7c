@@ -274,6 +274,52 @@ class TestI8SevenColorBaseline(unittest.TestCase):
         self.assertTrue(self.printer.odometer.enabled)
         self.assertTrue(self.printer.bus.preload_enabled)
 
+    def test_sync_stop_each_round_false_and_single_long_round(self):
+        # 3 rounds without mid-loop stops: 18 - 4 = 14 frames
+        addon, _ = self.printer.build_addon({
+            'trim_redundant_frames': True,
+            'sync_stop_each_round': False,
+        })
+        self._run_tool('T4')
+        self.assertEqual(addon.lane4_slot, 'B')
+        self.assertEqual(len(self.printer.bus.frames), 14)
+        self.assertIsNone(self.printer.bus.clamped_slot)
+
+        # Single long sync round (E35 + Nano 36): 12 frames total
+        p2 = FakePrinter()
+        try:
+            addon2, _ = p2.build_addon({
+                'trim_redundant_frames': True,
+                'sync_stop_each_round': False,
+                'sync_count': 1,
+                'sync_e_mm': 35.0,
+                'sync_nano_mm': 36,
+                'sync_e_speed': 175.0,
+            })
+            gcmd = FakeGCodeCommand('T4', {}, p2.gcode.responses)
+            p2.gcode.commands['T4'](gcmd)
+            self.assertEqual(addon2.lane4_slot, 'B')
+            self.assertEqual(len(p2.bus.frames), 12)
+            self.assertIsNone(p2.bus.clamped_slot)
+            self.assertIn('M400\nG91\nG0 E35.00 F175\nG90', p2.gcode.scripts)
+        finally:
+            p2.cleanup()
+
+        # Pause on round 2 with sync_stop_each_round=False still unclamps
+        p3 = FakePrinter()
+        try:
+            addon3, _ = p3.build_addon({
+                'trim_redundant_frames': True,
+                'sync_stop_each_round': False,
+            })
+            p3.bus.pause_on_phase = 'sync_round_2'
+            gcmd3 = FakeGCodeCommand('T4', {}, p3.gcode.responses)
+            p3.gcode.commands['T4'](gcmd3)
+            self.assertIsNone(p3.bus.clamped_slot)
+            self.assertFalse(addon3.in_change)
+        finally:
+            p3.cleanup()
+
 
 if __name__ == '__main__':
     unittest.main()

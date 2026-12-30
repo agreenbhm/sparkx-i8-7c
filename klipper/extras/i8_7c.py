@@ -105,8 +105,13 @@ class I8SevenColor:
         self.unload_clear_mm = config.getint('unload_clear_mm', 40, minval=20,
                                              maxval=120)
         self.sync_count = config.getint('sync_count', 6, minval=1, maxval=12)
-        self.sync_e = config.getfloat('sync_e_mm', 13., minval=1., maxval=20.)
-        self.sync_box = config.getint('sync_nano_mm', 14, minval=5, maxval=30)
+        self.sync_e = config.getfloat('sync_e_mm', 13., minval=1., maxval=45.)
+        self.sync_e_speed = config.getfloat('sync_e_speed', 180., above=0.)
+        self.sync_box = config.getint('sync_nano_mm', 14, minval=5, maxval=40)
+        # False: skip IDLE+stop frames between consecutive sync rounds and
+        # unclamp once after the loop (still stops mid-loop on error != ERR6)
+        self.sync_stop_each_round = config.getboolean(
+            'sync_stop_each_round', True)
         self.purge_mm = config.getfloat('purge_mm', 60., minval=0., maxval=300.)
         self.purge_speed = config.getfloat('purge_speed', 240., above=0.)
         self.cut_retract = config.getfloat('cut_retract_mm', 50., minval=0., maxval=100.)
@@ -669,10 +674,12 @@ class I8SevenColor:
     def sync_load(self, slot):
         """Extruder and Nano push together (Creality sync pattern)."""
         res = []
-        if not self.trim_redundant_frames:
+        move = "M400\nG91\nG0 E%.2f F%.0f\nG90" % (self.sync_e,
+                                                   self.sync_e_speed)
+        if not self.trim_redundant_frames and self.sync_stop_each_round:
             for _ in range(self.sync_count):
                 self._check_abort()
-                self._run("M400\nG91\nG0 E%.2f F180\nG90" % (self.sync_e,))
+                self._run(move)
                 r = self._feed(slot, self.sync_box)
                 self._run("M400")
                 self._stop(slot)
@@ -681,14 +688,17 @@ class I8SevenColor:
         else:
             stopped = False
             try:
-                for _ in range(self.sync_count):
+                for i in range(self.sync_count):
                     stopped = False
                     self._check_abort()
-                    self._run("M400\nG91\nG0 E%.2f F180\nG90" % (self.sync_e,))
+                    self._run(move)
                     r = self._feed(slot, self.sync_box)
                     self._run("M400")
-                    self._stop(slot)
-                    stopped = True
+                    last = (i == self.sync_count - 1)
+                    if self.sync_stop_each_round or (
+                            not last and r not in (RES_OK, 0x0A)):
+                        self._stop(slot)
+                        stopped = True
                     res.append(r)
             finally:
                 if not stopped:
