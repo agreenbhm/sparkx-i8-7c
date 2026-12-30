@@ -224,9 +224,12 @@ class FakeQuadRack:
 
 
 class FakeConfigFile:
-    def __init__(self, chute_x=277.0, chute_y=130.0):
+    def __init__(self, chute_x=277.0, chute_y=130.0,
+                 pre_cut_x=-7.0, pre_cut_y=130.0):
         self.chute_x = chute_x
         self.chute_y = chute_y
+        self.pre_cut_x = pre_cut_x
+        self.pre_cut_y = pre_cut_y
 
     def get_status(self, eventtime):
         return {
@@ -234,6 +237,8 @@ class FakeConfigFile:
                 'box': {
                     'extrude_pos_x': self.chute_x,
                     'extrude_pos_y': self.chute_y,
+                    'pre_cut_pos_x': self.pre_cut_x,
+                    'pre_cut_pos_y': self.pre_cut_y,
                 }
             }
         }
@@ -364,6 +369,7 @@ class FakeNanoBus:
         self.extruder_gripped = True
         self.fail_grab_attempts = 0
         self.grab_attempts = 0
+        self._attempt_counted = False
 
         # Fault injection knobs
         self.reject_next_feeds = 0
@@ -372,6 +378,7 @@ class FakeNanoBus:
         self.err6_on_sync = False
         self.straight_feed_reject = False
         self.fast_retract_reject = False
+        self.straight_stop_delay = 0.25
         self.extra_clear_mm = 0.0
         self.pause_after_frame_idx = None
         self.pause_on_phase = None  # e.g. 'unload', 'load', 'sync', 'sync_round_2', 'post_load_select'
@@ -379,6 +386,7 @@ class FakeNanoBus:
 
         self.frames = []
         self.box = None  # attached by FakePrinter
+        self.toolhead = None  # attached by FakePrinter
         self.reactor.add_tick_hook(self._on_tick)
 
     def _printing_now(self):
@@ -389,6 +397,7 @@ class FakeNanoBus:
         self.sensor.set_detected(any_past, printing=self._printing_now())
 
     def _record_frame(self, label, cmd, data, resp, t0):
+        x = self.toolhead.pos[0] if self.toolhead is not None else None
         self.frames.append({
             'index': len(self.frames) + 1,
             'label': label,
@@ -397,6 +406,7 @@ class FakeNanoBus:
             'resp': resp,
             't_start': t0,
             't_end': self.reactor.monotonic(),
+            'x': x,
         })
         if (self.pause_after_frame_idx is not None
                 and len(self.frames) == self.pause_after_frame_idx):
@@ -411,8 +421,14 @@ class FakeNanoBus:
         move_start = max(t_prev, t_start + self.straight_spinup)
         if now > move_start:
             moved = (now - move_start) * self.straight_rate
+            prev_pos = self.tip_pos[slot]
             self.tip_pos[slot] += moved
             self.wheel_mm[slot] += moved
+            # Nano pushing filament past the lane-4 odometer also turns it
+            if self.tip_pos[slot] > 0.0:
+                odo_mm = self.tip_pos[slot] - max(0.0, prev_pos)
+                if odo_mm > 0.0:
+                    self.odometer.add_mm(odo_mm)
             self._update_sensor()
 
     def _slot_from_chn(self, chn_byte):
@@ -481,7 +497,7 @@ class FakeNanoBus:
                     self.print_stats.state = 'paused'
                 return 0x00
             if stage == 0x02:  # straight feed stop
-                self.reactor.advance(0.25)  # recon.md: 0.03 s quiet bus
+                self.reactor.advance(self.straight_stop_delay)  # recon.md: 0.03 s quiet bus
                 self.straight_active = None
                 self._record_frame('STRAIGHT_STOP_%s' % slot,
                                    0x10, data, 0x00, t0)
@@ -492,6 +508,7 @@ class FakeNanoBus:
             if arg == 0x02:  # unclamp / stop
                 self.straight_active = None
                 self.clamped_slot = None
+                self._attempt_counted = False
                 self.reactor.advance(self._overhead())
                 self._record_frame('UNCLAMP_%s' % slot, 0x11, data, 0x00, t0)
                 return 0x00
@@ -612,8 +629,10 @@ class FakeGCode:
         if ps.state == 'printing':
             self.printer.lookup_object(
                 'filament_switch_sensor filament_sensor_4').set_enabled(True)
-            self.printer.lookup_object(
-                'filament_odometer position_4').set_enabled(True)
+            odo = self.printer.lookup_object(
+                'filament_odometer position_4', None)
+            if odo is not None:
+                odo.set_enabled(True)
 
     def register_command(self, name, func, desc=None):
         old = self.commands.get(name)
@@ -646,7 +665,7 @@ class FakeGCode:
         bus = self.printer.lookup_object('_fake_bus')
         sens = self.printer.lookup_object(
             'filament_switch_sensor filament_sensor_4')
-        odo = self.printer.lookup_object('filament_odometer position_4')
+        odo = self.printer.lookup_object('filament_odometer position_4', None)
         qr = self.printer.lookup_object('quad_rack')
         ps = self.printer.lookup_object('print_stats')
 
@@ -698,15 +717,19 @@ class FakeGCode:
                         break
                 bus._update_sensor()
             elif de > 0 and qr.current_tnn == 'T1D':
-                # Extrude on lane 4: _purge_checked runs G1 E... with Nano
-                # unclamped; sync_load runs G0 E... (paired with Nano feed).
+                # Extrude on lane 4: _purge_checked / _slicer_fill_and_check
+                # run G1 E... with Nano unclamped; sync_load runs G0 E...
                 if cmd == 'G1' and bus.clamped_slot is None:
-                    bus.grab_attempts += 1
+                    if not bus._attempt_counted:
+                        bus.grab_attempts += 1
+                        bus._attempt_counted = True
                     if bus.grab_attempts <= bus.fail_grab_attempts:
                         pass  # failed grab -> 0 odometer pulses
-                    elif bus.extruder_gripped:
+                    elif bus.extruder_gripped and odo is not None:
                         odo.add_mm(de)
-                else:
+                    if bus.pause_on_phase == 'slicer_fill':
+                        ps.state = 'paused'
+                elif odo is not None:
                     odo.add_mm(de)
         elif cmd == 'M109':
             th.wait_moves()
@@ -831,6 +854,7 @@ class FakePrinter:
         )
         self.box = FakeBox(self.bus)
         self.bus.box = self.box
+        self.bus.toolhead = self.toolhead
         self.gcode = FakeGCode(self)
         self._events = {}
         self._objects = {

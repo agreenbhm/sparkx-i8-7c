@@ -59,6 +59,10 @@ class ChangeError(Exception):
     pass
 
 
+class GripError(ChangeError):
+    pass
+
+
 class I8SevenColor:
     def __init__(self, config):
         self.printer = config.get_printer()
@@ -161,6 +165,13 @@ class I8SevenColor:
                     "blade_to_nozzle_mm - retract_before_cut_margin_mm (%.1f) "
                     "so the tip stays below the cutter blade"
                     % (self.name, self.retract_before_cut, max_retract))
+        self.blade_to_gears = config.getfloat(
+            'blade_to_gears_mm', 30., minval=10., maxval=80.)
+        self.purge_mode = config.get('purge_mode', 'chute').strip().lower()
+        if self.purge_mode not in ('chute', 'slicer'):
+            raise config.error(
+                "%s: purge_mode must be 'chute' or 'slicer' (got %r)"
+                % (self.name, self.purge_mode))
         self.default_temp = config.getfloat('default_temp', 220., minval=180., maxval=300.)
         self.z_hop = config.getfloat('z_hop', 2., minval=0., maxval=10.)
         self.travel_speed = config.getfloat('travel_speed', 12000., above=0.)
@@ -170,6 +181,10 @@ class I8SevenColor:
         self.odo_was_enabled = None
         self.change_started_printing = False
         self.chute_y = config.getfloat('chute_y', None)
+        self.pre_cut_x = config.getfloat('pre_cut_x', None)
+        self.pre_cut_y = config.getfloat('pre_cut_y', None)
+        if self.purge_mode == 'slicer':
+            self._validate_slicer_mode(config)
         cfg_dir = os.path.dirname(self.printer.get_start_args()['config_file'])
         self.state_path = config.get('state_file',
                                      os.path.join(cfg_dir, 'i8_7c_state.json'))
@@ -463,6 +478,53 @@ class I8SevenColor:
             retry_cnt=1, data=gChn_map[slot] + b'\x02')
         return self.mgr.resp_handle(resp)
 
+    def _slicer_push_past_gears(self):
+        return self.sync_count * self.sync_e
+
+    def _slicer_fill_mm(self):
+        return ((self.blade_to_gears + self.retract_before_cut)
+                - self._slicer_push_past_gears())
+
+    def _validate_slicer_mode(self, config):
+        if self.blade_to_nozzle <= 0.:
+            raise config.error(
+                "%s: purge_mode=slicer requires blade_to_nozzle_mm to be "
+                "measured and set (> 0)" % (self.name,))
+        if self.retract_before_cut <= 0.:
+            raise config.error(
+                "%s: purge_mode=slicer requires retract_before_cut_mm > 0"
+                % (self.name,))
+        if self.purge_mm <= 0.:
+            raise config.error(
+                "%s: purge_mode=slicer requires purge_mm > 0 for idle/cold "
+                "swaps and chute fallback" % (self.name,))
+        push_past_gears = self._slicer_push_past_gears()
+        push_past_blade = max(0., push_past_gears - self.blade_to_gears)
+        if push_past_blade >= self.retract_before_cut:
+            raise config.error(
+                "%s: purge_mode=slicer push past blade (%.1f mm from %.1f mm "
+                "total push minus %.1f mm blade_to_gears_mm) must be < "
+                "retract_before_cut_mm (%.1f mm) so filament stays in the "
+                "emptied space"
+                % (self.name, push_past_blade, push_past_gears,
+                   self.blade_to_gears, self.retract_before_cut))
+        fill_mm = self._slicer_fill_mm()
+        if self.min_purge_pulses > 0 and self.purge_pulses_per_mm > 0.:
+            min_expect = max(4.0, float(self.min_purge_pulses * 2),
+                             float(self.min_purge_pulses + 2))
+            expect = fill_mm * self.purge_pulses_per_mm
+            if expect < min_expect:
+                min_mm = min_expect / self.purge_pulses_per_mm
+                raise config.error(
+                    "%s: purge_mode=slicer leaves only %.1f mm for the "
+                    "extruder-only grip check (~%.1f pulses at %.2f "
+                    "pulses/mm, need >= %.1f pulses / >= %.1f mm). Reduce "
+                    "sync_count * sync_e_mm, enable fast_push, or increase "
+                    "retract_before_cut_mm within blade_to_nozzle_mm - "
+                    "retract_before_cut_margin_mm"
+                    % (self.name, fill_mm, expect, self.purge_pulses_per_mm,
+                       min_expect, min_mm))
+
     def _chute_pos(self):
         # Stock color-change purge position: [box] extrude_pos_x/y (277,130).
         if self.chute_x is not None and self.chute_y is not None:
@@ -472,6 +534,16 @@ class I8SevenColor:
         box = settings.get('box', {})
         return (float(box.get('extrude_pos_x', 277.)),
                 float(box.get('extrude_pos_y', 130.)))
+
+    def _pre_cut_pos(self):
+        # Stock pre-cut position beside the bed: [box] pre_cut_pos_x/y (-7,130).
+        if self.pre_cut_x is not None and self.pre_cut_y is not None:
+            return self.pre_cut_x, self.pre_cut_y
+        settings = self.printer.lookup_object('configfile').get_status(
+            self.reactor.monotonic()).get('settings', {})
+        box = settings.get('box', {})
+        return (float(box.get('pre_cut_pos_x', -7.)),
+                float(box.get('pre_cut_pos_y', 130.)))
 
     def _box_mode(self):
         # '0' IDLE, '1' PRELOADING, '2' PRINTING, ... (box_cfs_nano mode map)
@@ -787,6 +859,7 @@ class I8SevenColor:
         chute_x, chute_y = self._chute_pos()
         printing = self._printing()
         old = self.lane4_slot
+        entry_tnn = self._current_tnn()
         self.in_change = True
         self.change_started_printing = self._print_state() == 'printing'
         homed = toolhead.get_status(now).get('homed_axes', '')
@@ -809,71 +882,99 @@ class I8SevenColor:
             go_chute_async = ("G90\nG1 X%.2f Y%.2f F%.0f"
                               % (chute_x, chute_y, self.travel_speed))
             go_chute = go_chute_async + "\nM400"
-            at_or_going_chute = False
-            # Do not skip the chute detour when retract_before_cut is enabled
-            # (pre-cut retract/dwell must happen over the chute, not the part).
-            if not (self.skip_warm_chute_before_cut and warm_at_temp
-                    and not self.retract_before_cut and self._sensor()):
-                self._run(go_chute)
-                self._run("M109 S%.0f" % (temp,))
-                at_or_going_chute = True
-            # 1. old filament out of the head: stock cut + retract
-            #    (always: after a restart the selector state does not tell
-            #    us whether lane 4's filament is still in the hot end; if it
-            #    is parked above the cutter the cut closes on nothing)
-            if self._sensor():
+            use_slicer = False
+            if self.purge_mode == 'slicer':
+                slicer_reasons = []
+                if not self.change_started_printing:
+                    slicer_reasons.append("not printing")
+                if not warm_at_temp:
+                    slicer_reasons.append("cold nozzle")
+                if not self._sensor():
+                    slicer_reasons.append("lane-4 sensor empty")
                 if old is None:
-                    raise ChangeError("lane 4 holds filament but its slot is "
-                                      "unknown: run SEVENC_SET_SLOT")
-                self._select_lane4()
-                if self.retract_before_cut:
-                    self._run("M83\nG1 E-%.2f F%.0f\nM400"
-                              % (self.retract_before_cut,
-                                 self.retract_before_cut_speed))
-                    if self.retract_before_cut_dwell:
-                        self.reactor.pause(self.reactor.monotonic()
-                                           + self.retract_before_cut_dwell)
-                        self._check_abort()
-                self._run("BOX_MOVE_TO_CUT\nM400")
-                self._run("M83\nG1 E-%.2f F%.0f\nM400"
-                          % (self.cut_retract, self.cut_retract_speed))
-                if self.overlap_chute_unload:
-                    self._run(go_chute_async)
+                    slicer_reasons.append("lane-4 slot unknown")
+                if entry_tnn != LANE4_TNN:
+                    slicer_reasons.append("entry selector %s != %s"
+                                          % (entry_tnn, LANE4_TNN))
+                if self._odometer() is None:
+                    slicer_reasons.append("lane-4 odometer missing")
+                if not slicer_reasons:
+                    use_slicer = True
+                    logging.info(
+                        "i8_7c: purge_mode=slicer -> chute-free path "
+                        "(direct %s swap %s -> %s)", entry_tnn, old, slot)
                 else:
+                    logging.info(
+                        "i8_7c: purge_mode=slicer -> chute path (%s)",
+                        ", ".join(slicer_reasons))
+            if use_slicer:
+                self._lane4_change_slicer(slot, old, go_chute, toolhead, gcmd)
+            else:
+                at_or_going_chute = False
+                # Do not skip the chute detour when retract_before_cut is enabled
+                # (pre-cut retract/dwell must happen over the chute, not the part).
+                if not (self.skip_warm_chute_before_cut and warm_at_temp
+                        and not self.retract_before_cut and self._sensor()):
                     self._run(go_chute)
-                at_or_going_chute = True
-                # 2. Nano parks the old slot behind the hub
-                self.nano_unload(old)
-            self.lane4_slot = None
-            self._save_state()
-            # 3. new slot up to the lane drive
-            self.nano_load(slot, unclamp=not self.trim_redundant_frames)
-            clamped_before_sync = self.trim_redundant_frames
-            try:
-                # the new slot is in lane 4 now, gripped or not: record it so a
-                # failed grab only needs SEVENC_ENGAGE, not SEVENC_SET_SLOT
-                self.lane4_slot = slot
-                self._save_state()
-                # 4. select lane 4 and pull it in with the Nano pushing
-                if self.skip_redundant_select and at_or_going_chute:
-                    if self.overlap_chute_unload:
-                        self._run("M400")
-                else:
-                    self._run(go_chute)
-                if not (self.skip_redundant_select
-                        and self._current_tnn() == LANE4_TNN):
+                    self._run("M109 S%.0f" % (temp,))
+                    at_or_going_chute = True
+                # 1. old filament out of the head: stock cut + retract
+                #    (always: after a restart the selector state does not tell
+                #    us whether lane 4's filament is still in the hot end; if it
+                #    is parked above the cutter the cut closes on nothing)
+                if self._sensor():
+                    if old is None:
+                        raise ChangeError("lane 4 holds filament but its slot is "
+                                          "unknown: run SEVENC_SET_SLOT")
                     self._select_lane4()
-                clamped_before_sync = False
-            except Exception:
-                if clamped_before_sync:
-                    try:
-                        self._unclamp(slot)
-                    except Exception:
-                        logging.exception("i8_7c: unclamp after failed load")
-                raise
-            # 5. purge + wipe at the chute (the purge checks the grab)
-            self._grab_and_purge(slot, gcmd)
-            self._run("BOX_NOZZLE_CLEAN\nM400")
+                    if self.retract_before_cut:
+                        self._run("M83\nG1 E-%.2f F%.0f\nM400"
+                                  % (self.retract_before_cut,
+                                     self.retract_before_cut_speed))
+                        if self.retract_before_cut_dwell:
+                            self.reactor.pause(self.reactor.monotonic()
+                                               + self.retract_before_cut_dwell)
+                            self._check_abort()
+                    self._run("BOX_MOVE_TO_CUT\nM400")
+                    self._run("M83\nG1 E-%.2f F%.0f\nM400"
+                              % (self.cut_retract, self.cut_retract_speed))
+                    if self.overlap_chute_unload:
+                        self._run(go_chute_async)
+                    else:
+                        self._run(go_chute)
+                    at_or_going_chute = True
+                    # 2. Nano parks the old slot behind the hub
+                    self.nano_unload(old)
+                self.lane4_slot = None
+                self._save_state()
+                # 3. new slot up to the lane drive
+                self.nano_load(slot, unclamp=not self.trim_redundant_frames)
+                clamped_before_sync = self.trim_redundant_frames
+                try:
+                    # the new slot is in lane 4 now, gripped or not: record it so a
+                    # failed grab only needs SEVENC_ENGAGE, not SEVENC_SET_SLOT
+                    self.lane4_slot = slot
+                    self._save_state()
+                    # 4. select lane 4 and pull it in with the Nano pushing
+                    if self.skip_redundant_select and at_or_going_chute:
+                        if self.overlap_chute_unload:
+                            self._run("M400")
+                    else:
+                        self._run(go_chute)
+                    if not (self.skip_redundant_select
+                            and self._current_tnn() == LANE4_TNN):
+                        self._select_lane4()
+                    clamped_before_sync = False
+                except Exception:
+                    if clamped_before_sync:
+                        try:
+                            self._unclamp(slot)
+                        except Exception:
+                            logging.exception("i8_7c: unclamp after failed load")
+                    raise
+                # 5. purge + wipe at the chute (the purge checks the grab)
+                self._grab_and_purge(slot, gcmd)
+                self._run("BOX_NOZZLE_CLEAN\nM400")
         except Exception:
             failed = True
             try:
@@ -897,13 +998,113 @@ class I8SevenColor:
         self._run("RESTORE_GCODE_STATE NAME=SEVENC_CHANGE")
         gcmd.respond_info("i8-7c: lane 4 now slot %s" % (slot,))
 
+    def _lane4_change_slicer(self, slot, old, go_chute, toolhead, gcmd):
+        """Warm in-print chute-free swap: park beside the bed at pre_cut_pos
+        (X=-7, Y=130), retract out of the melt zone, cut, unload, load and
+        push there, fill the remaining emptied length with the extruder alone
+        while checking odometer pulses. On a grip failure, fall back once to
+        slow sync + checked purge + wipe at the chute."""
+        pre_x, pre_y = self._pre_cut_pos()
+        go_pre_cut = ("G90\nG1 X%.2f Y%.2f F%.0f\nM400"
+                      % (pre_x, pre_y, self.travel_speed))
+        self._run(go_pre_cut)
+        self._check_abort()
+        if not self.skip_redundant_select:
+            self._select_lane4()
+        # Slicer's own toolchange retract (0.8 mm in the Orca presets) sits
+        # inside the >= 2 mm blade margin and cancels on unretract after Tn.
+        self._run("M83\nG1 E-%.2f F%.0f\nM400"
+                  % (self.retract_before_cut, self.retract_before_cut_speed))
+        self._check_abort()
+        if self.retract_before_cut_dwell:
+            self.reactor.pause(self.reactor.monotonic()
+                               + self.retract_before_cut_dwell)
+            self._check_abort()
+        self._run("BOX_MOVE_TO_CUT\nM400")
+        self._check_abort()
+        self._run("M83\nG1 E-%.2f F%.0f\nM400"
+                  % (self.cut_retract, self.cut_retract_speed))
+        self._check_abort()
+        # Defensive check: ensure we stay off the bed (X < 0) even if
+        # BOX_MOVE_TO_CUT ended elsewhere.
+        if toolhead.get_position()[0] >= 0.:
+            self._run(go_pre_cut)
+        self.nano_unload(old)
+        self.lane4_slot = None
+        self._save_state()
+        self.nano_load(slot, unclamp=not self.trim_redundant_frames)
+        clamped_before_sync = self.trim_redundant_frames
+        try:
+            self.lane4_slot = slot
+            self._save_state()
+            if not (self.skip_redundant_select
+                    and self._current_tnn() == LANE4_TNN):
+                self._select_lane4()
+            clamped_before_sync = False
+        except Exception:
+            if clamped_before_sync:
+                try:
+                    self._unclamp(slot)
+                except Exception:
+                    logging.exception("i8_7c: unclamp after failed load")
+            raise
+        self.sync_load(slot)
+        fill_mm = self._slicer_fill_mm()
+        try:
+            self._slicer_fill_and_check(slot, fill_mm, gcmd)
+        except GripError as e:
+            self._chute_fallback(slot, go_chute, gcmd, e)
+
+    def _slicer_fill_and_check(self, slot, fill_mm, gcmd):
+        """Fill the remaining emptied length with the extruder alone (Nano
+        already stopped and unclamped) and verify grip on the odometer."""
+        self._check_abort()
+        odo = self._odometer()
+        p0 = odo.get_pulse_count() if odo is not None else None
+        if fill_mm > 0.:
+            self._run("M83\nG1 E%.2f F%.0f\nM400"
+                      % (fill_mm, self.purge_speed))
+        self._check_abort()
+        if p0 is None:
+            return
+        self.reactor.pause(self.reactor.monotonic() + 0.8)  # counter lag
+        self._check_abort()
+        delta = (odo.get_pulse_count() - p0) & 0xffffffff
+        logging.info("i8_7c: slicer fill %s %.1f mm odometer pulses +%d",
+                     slot, fill_mm, delta)
+        if self.min_purge_pulses and delta < self.min_purge_pulses:
+            raise GripError(
+                "slot %s: extruder did not grab the filament (%d lane-4 "
+                "pulses during %.1f mm fill; check the spool turns freely)"
+                % (slot, delta, fill_mm))
+        expect = fill_mm * self.purge_pulses_per_mm
+        if gcmd is not None and expect > 0. and delta < expect / 2.:
+            gcmd.respond_info(
+                "i8-7c: slot %s fill weak (%d pulses, ~%.0f expected): "
+                "check its spool turns freely and the nozzle is not clogging"
+                % (slot, delta, expect))
+
+    def _chute_fallback(self, slot, go_chute, gcmd, err):
+        """Fallback once to slow sync + checked purge + wipe at the chute."""
+        self._check_abort()
+        gcmd.respond_info(
+            "i8-7c: %s -- moving to chute for slow sync + purge fallback"
+            % (err,))
+        self._run(go_chute)
+        self._check_abort()
+        if self._current_tnn() != LANE4_TNN:
+            self._select_lane4()
+        self.sync_load(slot)
+        self._purge_checked(slot, gcmd)
+        self._run("BOX_NOZZLE_CLEAN\nM400")
+
     def _grab_and_purge(self, slot, gcmd):
         # sync load + odometer-checked purge, retried once: a marginal grab
         # (spool drag, squashed tip) often takes on the second push
         self.sync_load(slot)
         try:
             self._purge_checked(slot, gcmd)
-        except ChangeError as e:
+        except GripError as e:
             gcmd.respond_info("i8-7c: %s -- retrying once" % (e,))
             self.sync_load(slot)
             self._purge_checked(slot, gcmd)
@@ -923,9 +1124,9 @@ class I8SevenColor:
         delta = (odo.get_pulse_count() - p0) & 0xffffffff
         logging.info("i8_7c: purge %s odometer pulses +%d", slot, delta)
         if delta < self.min_purge_pulses:
-            raise ChangeError("slot %s: extruder did not grab the filament "
-                              "(%d lane-4 pulses during purge; check the "
-                              "spool turns freely)" % (slot, delta))
+            raise GripError("slot %s: extruder did not grab the filament "
+                            "(%d lane-4 pulses during purge; check the "
+                            "spool turns freely)" % (slot, delta))
         expect = self.purge_mm * self.purge_pulses_per_mm
         if gcmd is not None and delta < expect / 2.:
             gcmd.respond_info("i8-7c: slot %s purge weak (%d pulses, ~%.0f "

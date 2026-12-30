@@ -609,6 +609,291 @@ class TestI8SevenColorBaseline(unittest.TestCase):
         self.assertTrue(self.printer.sensor.enabled)
         self.assertTrue(self.printer.odometer.enabled)
 
+    def test_slicer_mode_config_validation(self):
+        from tests.fake_klipper import FakeConfig
+        base = {
+            'purge_mode': 'slicer',
+            'purge_mm': 30.0,
+            'sync_count': 1,
+            'sync_e_mm': 35.0,
+            'sync_nano_mm': 36,
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+        }
+        # Invalid mode name
+        with self.assertRaises(FakeConfig.error):
+            self.printer.build_addon({'purge_mode': 'invalid'})
+        # Missing blade_to_nozzle_mm / retract_before_cut_mm
+        with self.assertRaises(FakeConfig.error):
+            self.printer.build_addon({'purge_mode': 'slicer', 'purge_mm': 30.0})
+        with self.assertRaises(FakeConfig.error):
+            self.printer.build_addon({
+                'purge_mode': 'slicer', 'purge_mm': 30.0,
+                'blade_to_nozzle_mm': 30.0,
+            })
+        # Zero purge_mm refused (needed for idle/cold and chute fallback)
+        bad_purge = dict(base, purge_mm=0.0)
+        with self.assertRaises(FakeConfig.error):
+            self.printer.build_addon(bad_purge)
+        # Push past blade >= retract_before_cut_mm refused (39 - 30 = 9 >= 9)
+        with self.assertRaises(FakeConfig.error):
+            self.printer.build_addon({
+                'purge_mode': 'slicer', 'purge_mm': 30.0,
+                'sync_count': 3, 'sync_e_mm': 13.0,
+                'blade_to_nozzle_mm': 30.0, 'retract_before_cut_mm': 9.0,
+            })
+        # Fill too short for 4-pulse grip floor (39 - 30 = 9, L=20 -> 11 mm = 3.3 pulses < 4)
+        with self.assertRaises(FakeConfig.error):
+            self.printer.build_addon({
+                'purge_mode': 'slicer', 'purge_mm': 30.0,
+                'sync_count': 3, 'sync_e_mm': 13.0,
+                'blade_to_nozzle_mm': 30.0, 'retract_before_cut_mm': 20.0,
+            })
+        # Valid: 35 - 30 = 5 mm past blade, L=20 -> fill=15 mm (4.5 pulses >= 4.0)
+        addon, _ = self.printer.build_addon(base)
+        self.assertEqual(addon.purge_mode, 'slicer')
+        self.assertAlmostEqual(addon._slicer_fill_mm(), 15.0, places=2)
+
+    def test_slicer_mode_direct_lane4_swap_skips_chute_and_checks_grip(self):
+        # Direct Nano-to-Nano (T3 -> T4): selector is already T1D at entry
+        p = FakePrinter(initial_tnn='T1D')
+        try:
+            opts = {
+                'purge_mode': 'slicer',
+                'purge_mm': 30.0,
+                'trim_redundant_frames': True,
+                'sync_stop_each_round': False,
+                'sync_count': 1,
+                'sync_e_mm': 35.0,
+                'sync_nano_mm': 36,
+                'cut_retract_speed': 1800.0,
+                'travel_speed': 24000.0,
+                'blade_to_nozzle_mm': 30.0,
+                'retract_before_cut_mm': 20.0,
+                'retract_before_cut_dwell': 0.5,
+            }
+            addon, _ = p.build_addon(opts, initial_slot='A')
+            p.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p.gcode.responses))
+
+            self.assertEqual(addon.lane4_slot, 'B')
+            self.assertEqual(p.print_stats.state, 'printing')
+            self.assertIsNone(p.bus.clamped_slot)
+            self.assertTrue(p.sensor.enabled)
+            self.assertTrue(p.odometer.enabled)
+            self.assertTrue(p.bus.preload_enabled)
+            # Moved to pre-cut (-7, 130), NEVER to chute (277), no wipe, no 30 mm purge
+            self.assertIn('G90\nG1 X-7.00 Y130.00 F24000\nM400', p.gcode.scripts)
+            self.assertFalse(any('X277' in s for s in p.gcode.scripts))
+            self.assertNotIn('BOX_NOZZLE_CLEAN\nM400', p.gcode.scripts)
+            self.assertNotIn('M83\nG1 E30.00 F240\nM400', p.gcode.scripts)
+            # Filled 15 mm at purge_speed (safe default below the blade)
+            self.assertIn('M83\nG1 E15.00 F240\nM400', p.gcode.scripts)
+            # Returned to start position
+            self.assertIn('G90\nG1 X130.000 Y130.000 F24000\nG1 Z5.000 F600',
+                          p.gcode.scripts)
+            # All Nano unload/load/sync frames ran beside the bed (X < 0), never over bed
+            move_frames = [f for f in p.bus.frames
+                           if f['label'] not in ('PRELOAD_OFF', 'PRELOAD_ON')]
+            self.assertTrue(move_frames)
+            for f in move_frames:
+                self.assertLess(f['x'], 0.0, "frame %s ran at X=%s" % (f['label'], f['x']))
+            # Without skip_redundant_select, stock T3 is still called before cut,
+            # after load, and at the end of _cmd_tool (3 calls total).
+            self.assertEqual(p.gcode.select_t3_calls, 3)
+        finally:
+            p.cleanup()
+
+        # With skip_redundant_select=True, skips pre-cut & post-load T3 (only final orig T3)
+        p2 = FakePrinter(initial_tnn='T1D')
+        try:
+            opts2 = dict(opts, skip_redundant_select=True)
+            addon2, _ = p2.build_addon(opts2, initial_slot='A')
+            p2.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p2.gcode.responses))
+            self.assertEqual(addon2.lane4_slot, 'B')
+            self.assertEqual(p2.gcode.select_t3_calls, 1)
+        finally:
+            p2.cleanup()
+
+    def test_slicer_mode_non_direct_and_non_qualifying_swaps_use_chute_path(self):
+        slicer_opts = {
+            'purge_mode': 'slicer',
+            'purge_mm': 30.0,
+            'sync_count': 1,
+            'sync_e_mm': 35.0,
+            'sync_nano_mm': 36,
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+        }
+
+        # 1. T0 -> T4 (entry selector is T1A, not T1D): MUST use chute path
+        #    with the exact same scripts and frame trace as purge_mode=chute.
+        p_t0 = FakePrinter(initial_tnn='T1A')
+        p_chute_ref = FakePrinter(initial_tnn='T1A')
+        try:
+            addon, _ = p_t0.build_addon(slicer_opts, initial_slot='A')
+            p_t0.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_t0.gcode.responses))
+            chute_opts = dict(slicer_opts, purge_mode='chute')
+            p_chute_ref.build_addon(chute_opts, initial_slot='A')
+            p_chute_ref.gcode.commands['T4'](
+                FakeGCodeCommand('T4', {}, p_chute_ref.gcode.responses))
+            self.assertEqual(addon.lane4_slot, 'B')
+            self.assertEqual(p_t0.gcode.scripts, p_chute_ref.gcode.scripts)
+            self.assertEqual([f['label'] for f in p_t0.bus.frames],
+                             [f['label'] for f in p_chute_ref.bus.frames])
+        finally:
+            p_t0.cleanup()
+            p_chute_ref.cleanup()
+
+        # 2. current_tnn is None: MUST use chute path
+        p_none = FakePrinter(initial_tnn=None)
+        try:
+            addon, _ = p_none.build_addon(slicer_opts, initial_slot='A')
+            p_none.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_none.gcode.responses))
+            self.assertEqual(addon.lane4_slot, 'B')
+            self.assertTrue(any('X277' in s for s in p_none.gcode.scripts))
+            self.assertIn('BOX_NOZZLE_CLEAN\nM400', p_none.gcode.scripts)
+        finally:
+            p_none.cleanup()
+
+        # 3. Missing odometer object: MUST decide chute path BEFORE cut
+        p_noodo = FakePrinter(initial_tnn='T1D')
+        try:
+            del p_noodo._objects['filament_odometer position_4']
+            addon, _ = p_noodo.build_addon(slicer_opts, initial_slot='A')
+            p_noodo.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_noodo.gcode.responses))
+            self.assertEqual(addon.lane4_slot, 'B')
+            chute_i = next(i for i, s in enumerate(p_noodo.gcode.scripts)
+                           if 'X277' in s)
+            cut_i = p_noodo.gcode.scripts.index('BOX_MOVE_TO_CUT\nM400')
+            self.assertLess(chute_i, cut_i)
+            self.assertIn('BOX_NOZZLE_CLEAN\nM400', p_noodo.gcode.scripts)
+        finally:
+            p_noodo.cleanup()
+
+        # 4. Idle swap: MUST use chute path
+        p_idle = FakePrinter(print_state='standby', initial_tnn='T1D')
+        try:
+            addon, _ = p_idle.build_addon(slicer_opts, initial_slot='A')
+            p_idle.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_idle.gcode.responses))
+            self.assertTrue(any('X277' in s for s in p_idle.gcode.scripts))
+            self.assertIn('BOX_NOZZLE_CLEAN\nM400', p_idle.gcode.scripts)
+        finally:
+            p_idle.cleanup()
+
+        # 5. Cold nozzle while printing: MUST use chute path & M109
+        p_cold = FakePrinter(start_temp=150.0, initial_tnn='T1D')
+        try:
+            p_cold.extruder.target = 220.0
+            addon, _ = p_cold.build_addon(slicer_opts, initial_slot='A')
+            p_cold.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_cold.gcode.responses))
+            self.assertIn('M109 S220', p_cold.gcode.scripts)
+            self.assertIn('BOX_NOZZLE_CLEAN\nM400', p_cold.gcode.scripts)
+        finally:
+            p_cold.cleanup()
+
+        # 6. First load (sensor empty): MUST use chute path
+        p_first = FakePrinter(initial_tnn='T1D')
+        try:
+            p_first.bus.tip_pos['A'] = -150.0
+            p_first.bus._update_sensor()
+            addon, _ = p_first.build_addon(slicer_opts, initial_slot=None)
+            p_first.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_first.gcode.responses))
+            self.assertTrue(any('X277' in s for s in p_first.gcode.scripts))
+            self.assertIn('BOX_NOZZLE_CLEAN\nM400', p_first.gcode.scripts)
+        finally:
+            p_first.cleanup()
+
+        # 7. Unknown slot with filament present: uses chute path and errors cleanly
+        p_unk = FakePrinter(initial_tnn='T1D')
+        try:
+            addon, _ = p_unk.build_addon(slicer_opts, initial_slot=None)
+            p_unk.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_unk.gcode.responses))
+            self.assertEqual(p_unk.print_stats.state, 'paused')
+            self.assertTrue(any('SEVENC_SET_SLOT' in m for m in p_unk.gcode.responses))
+        finally:
+            p_unk.cleanup()
+
+    def test_slicer_mode_grip_failure_falls_back_to_chute_and_both_fail_pauses(self):
+        slicer_opts = {
+            'purge_mode': 'slicer',
+            'purge_mm': 30.0,
+            'sync_count': 1,
+            'sync_e_mm': 35.0,
+            'sync_nano_mm': 36,
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+        }
+        # 1. Slicer grip check fails once -> moves to chute, slow sync + purge + wipe succeeds
+        p1 = FakePrinter(initial_tnn='T1D')
+        try:
+            addon, _ = p1.build_addon(slicer_opts, initial_slot='A')
+            p1.bus.fail_grab_attempts = 1
+            p1.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p1.gcode.responses))
+            self.assertEqual(addon.lane4_slot, 'B')
+            self.assertEqual(p1.print_stats.state, 'printing')
+            self.assertEqual(p1.gcode.pause_calls, 0)
+            self.assertTrue(any('moving to chute' in m for m in p1.gcode.responses))
+            fill_i = p1.gcode.scripts.index('M83\nG1 E15.00 F240\nM400')
+            chute_i = next(i for i, s in enumerate(p1.gcode.scripts) if 'X277' in s)
+            purge_i = p1.gcode.scripts.index('M83\nG1 E30.00 F240\nM400')
+            clean_i = p1.gcode.scripts.index('BOX_NOZZLE_CLEAN\nM400')
+            self.assertLess(fill_i, chute_i)
+            self.assertLess(chute_i, purge_i)
+            self.assertLess(purge_i, clean_i)
+            self.assertIsNone(p1.bus.clamped_slot)
+            self.assertTrue(p1.sensor.enabled)
+            self.assertTrue(p1.odometer.enabled)
+        finally:
+            p1.cleanup()
+
+        # 2. Both slicer fill AND chute fallback fail -> pause with SEVENC_ENGAGE SLOT=B
+        p2 = FakePrinter(initial_tnn='T1D')
+        try:
+            addon2, _ = p2.build_addon(slicer_opts, initial_slot='A')
+            p2.bus.fail_grab_attempts = 2
+            p2.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p2.gcode.responses))
+            self.assertEqual(addon2.lane4_slot, 'B')
+            self.assertEqual(p2.print_stats.state, 'paused')
+            self.assertEqual(p2.gcode.pause_calls, 1)
+            fail_msgs = [m for m in p2.gcode.responses if 'lane-4 change failed' in m]
+            self.assertEqual(len(fail_msgs), 1)
+            self.assertIn('SEVENC_ENGAGE SLOT=B', fail_msgs[0])
+            self.assertNotIn('SEVENC_CHANGE', fail_msgs[0])
+            self.assertIsNone(p2.bus.clamped_slot)
+            self.assertTrue(p2.sensor.enabled)
+            self.assertTrue(p2.odometer.enabled)
+            self.assertTrue(p2.bus.preload_enabled)
+            self.assertFalse(p2.gcode.relative_e)
+        finally:
+            p2.cleanup()
+
+    def test_slicer_mode_pause_during_fill_aborts_without_chute_fallback(self):
+        slicer_opts = {
+            'purge_mode': 'slicer',
+            'purge_mm': 30.0,
+            'sync_count': 1,
+            'sync_e_mm': 35.0,
+            'sync_nano_mm': 36,
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+        }
+        p = FakePrinter(initial_tnn='T1D')
+        try:
+            addon, _ = p.build_addon(slicer_opts, initial_slot='A')
+            p.bus.pause_on_phase = 'slicer_fill'
+            p.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p.gcode.responses))
+            self.assertFalse(addon.in_change)
+            self.assertEqual(p.print_stats.state, 'paused')
+            self.assertEqual(p.gcode.pause_calls, 0)
+            self.assertFalse(any('X277' in s for s in p.gcode.scripts))
+            self.assertIsNone(p.bus.clamped_slot)
+            self.assertTrue(p.sensor.enabled)
+            self.assertTrue(p.odometer.enabled)
+            self.assertTrue(p.bus.preload_enabled)
+            self.assertFalse(p.gcode.relative_e)
+        finally:
+            p.cleanup()
+
 
 if __name__ == '__main__':
     unittest.main()
