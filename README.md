@@ -151,8 +151,17 @@ with the new version before printing.
 | `T3`–`T6` | Wrapped when `wrap_tools: True`: swap the Nano slot if needed, then run the stock `T3` |
 
 Main settings in `i8_7c.cfg`: `wrap_tools`, `slot_t3`…`slot_t6` (tool → slot map), `purge_mm`, `sync_count`,
-`park_behind_mm`, `load_past_sensor_mm`, `fast_moves`. Every option and its default is in
-[`klipper/extras/i8_7c.py`](klipper/extras/i8_7c.py).
+`park_behind_mm`, `load_past_sensor_mm`, `fast_moves`. Opt-in swap tuning options (commented out in `i8_7c.cfg`,
+default keeps stock behavior): `trim_redundant_frames`, `sync_stop_each_round`, `sync_e_mm`, `sync_nano_mm`,
+`sync_e_speed`, `preload_per_swap`, and pre-cut tip retract (`blade_to_nozzle_mm`, `retract_before_cut_mm`,
+`retract_before_cut_speed`, `retract_before_cut_dwell`). Before enabling `retract_before_cut_mm`, measure
+`blade_to_nozzle_mm` on your hotend *(inferred, untested)*: prefer measuring cutter-blade plane to nozzle orifice
+directly on the cold, powered-off hotend so the reading is never larger than the real distance; a hot dark-to-light
+cut/extrude check is only a rough cross-check (molten flow and contact slack shift it either way) — if you do both,
+enter the smallest reading. Startup enforces `retract_before_cut_mm <= blade_to_nozzle_mm - 5`; prove it on hardware
+by stepping `retract_before_cut_mm` up from 5 mm and inspecting every removed strand for a square cut end, stopping
+and backing off 5 mm at the first uncut or stringy end.
+Every option and its default is in [`klipper/extras/i8_7c.py`](klipper/extras/i8_7c.py).
 
 ## 🩺 Troubleshooting
 | Symptom | Fix |

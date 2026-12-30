@@ -359,6 +359,55 @@ class TestI8SevenColorBaseline(unittest.TestCase):
         finally:
             p2.cleanup()
 
+    def test_retract_before_cut_runs_before_cut_with_optional_dwell(self):
+        addon, _ = self.printer.build_addon({
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+            'retract_before_cut_speed': 1800.0,
+            'retract_before_cut_dwell': 1.0,
+        })
+        t0 = self.printer.reactor.monotonic()
+        self._run_tool('T4')
+        elapsed_with = self.printer.reactor.monotonic() - t0
+        self.assertEqual(addon.lane4_slot, 'B')
+        scripts = self.printer.gcode.scripts
+        pre_idx = scripts.index('M83\nG1 E-20.00 F1800\nM400')
+        cut_idx = scripts.index('BOX_MOVE_TO_CUT\nM400')
+        post_idx = scripts.index('M83\nG1 E-50.00 F600\nM400')
+        self.assertLess(pre_idx, cut_idx)
+        self.assertLess(cut_idx, post_idx)
+
+        # Compare elapsed time vs no retract_before_cut: adds ~20/30 + 1.0 = ~1.67 s
+        p2 = FakePrinter()
+        try:
+            p2.build_addon()
+            t2 = p2.reactor.monotonic()
+            p2.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p2.gcode.responses))
+            elapsed_base = p2.reactor.monotonic() - t2
+            self.assertAlmostEqual(elapsed_with - elapsed_base,
+                                   20.0 / 30.0 + 1.0, places=2)
+        finally:
+            p2.cleanup()
+
+    def test_retract_before_cut_config_validation(self):
+        from tests.fake_klipper import FakeConfig
+        # Refusal 1: retract_before_cut_mm > 0 without blade_to_nozzle_mm
+        with self.assertRaises(FakeConfig.error):
+            self.printer.build_addon({'retract_before_cut_mm': 15.0})
+        # Refusal 2: retract_before_cut_mm > blade_to_nozzle_mm - 5
+        with self.assertRaises(FakeConfig.error):
+            self.printer.build_addon({
+                'blade_to_nozzle_mm': 30.0,
+                'retract_before_cut_mm': 26.0,
+            })
+        # Accepted: exact 5 mm safety margin (25.0 <= 30.0 - 5.0)
+        addon, _ = self.printer.build_addon({
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 25.0,
+        })
+        self.assertEqual(addon.blade_to_nozzle, 30.0)
+        self.assertEqual(addon.retract_before_cut, 25.0)
+
 
 if __name__ == '__main__':
     unittest.main()

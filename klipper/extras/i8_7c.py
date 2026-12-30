@@ -120,6 +120,30 @@ class I8SevenColor:
         self.purge_mm = config.getfloat('purge_mm', 60., minval=0., maxval=300.)
         self.purge_speed = config.getfloat('purge_speed', 240., above=0.)
         self.cut_retract = config.getfloat('cut_retract_mm', 50., minval=0., maxval=100.)
+        # optional pre-cut retract to pull hot filament out of the melt zone
+        # before cutting only the deformed tip (0 = off, keeps today's cut).
+        # Requires a measured blade_to_nozzle_mm and a >= 5 mm safety margin
+        # so the cutter cannot close on air and send an uncut tip into the hub.
+        self.blade_to_nozzle = config.getfloat(
+            'blade_to_nozzle_mm', 0., minval=0., maxval=80.)
+        self.retract_before_cut = config.getfloat(
+            'retract_before_cut_mm', 0., minval=0., maxval=40.)
+        self.retract_before_cut_speed = config.getfloat(
+            'retract_before_cut_speed', 1800., above=0.)
+        self.retract_before_cut_dwell = config.getfloat(
+            'retract_before_cut_dwell', 0., minval=0., maxval=10.)
+        if self.retract_before_cut > 0.:
+            if self.blade_to_nozzle <= 0.:
+                raise config.error(
+                    "%s: retract_before_cut_mm requires blade_to_nozzle_mm "
+                    "to be measured and set (> 0)" % (self.name,))
+            if self.retract_before_cut > self.blade_to_nozzle - 5.:
+                raise config.error(
+                    "%s: retract_before_cut_mm (%.1f) must be <= "
+                    "blade_to_nozzle_mm - 5 (%.1f) so the tip stays below "
+                    "the cutter blade"
+                    % (self.name, self.retract_before_cut,
+                       self.blade_to_nozzle - 5.))
         self.default_temp = config.getfloat('default_temp', 220., minval=180., maxval=300.)
         self.z_hop = config.getfloat('z_hop', 2., minval=0., maxval=10.)
         self.travel_speed = config.getfloat('travel_speed', 12000., above=0.)
@@ -773,6 +797,14 @@ class I8SevenColor:
                     raise ChangeError("lane 4 holds filament but its slot is "
                                       "unknown: run SEVENC_SET_SLOT")
                 self._select_lane4()
+                if self.retract_before_cut:
+                    self._run("M83\nG1 E-%.2f F%.0f\nM400"
+                              % (self.retract_before_cut,
+                                 self.retract_before_cut_speed))
+                    if self.retract_before_cut_dwell:
+                        self.reactor.pause(self.reactor.monotonic()
+                                           + self.retract_before_cut_dwell)
+                        self._check_abort()
                 self._run("BOX_MOVE_TO_CUT\nM400")
                 self._run("M83\nG1 E-%.2f F600\nM400" % (self.cut_retract,))
                 self._run(go_chute)
