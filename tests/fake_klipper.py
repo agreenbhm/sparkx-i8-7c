@@ -374,7 +374,8 @@ class FakeNanoBus:
         self.fast_retract_reject = False
         self.extra_clear_mm = 0.0
         self.pause_after_frame_idx = None
-        self.pause_on_phase = None  # e.g. 'unload', 'load', 'sync'
+        self.pause_on_phase = None  # e.g. 'unload', 'load', 'sync', 'sync_round_2', 'post_load_select'
+        self._slow_feed_count = 0
 
         self.frames = []
         self.box = None  # attached by FakePrinter
@@ -550,7 +551,10 @@ class FakeNanoBus:
         self._update_sensor()
         self._record_frame('SLOW_FEED_%s_%d' % (slot, int(mm)),
                            0x10, (slot, mm), resp, t0)
+        self._slow_feed_count += 1
         if self.pause_on_phase == 'sync':
+            self.print_stats.state = 'paused'
+        elif self.pause_on_phase == 'sync_round_2' and self._slow_feed_count == 2:
             self.print_stats.state = 'paused'
         return resp
 
@@ -597,6 +601,10 @@ class FakeGCode:
         qr.current_tnn = 'T1D'
         # Stock T3 re-arms sensor_4 and odometer while printing (recon.md L262)
         ps = self.printer.lookup_object('print_stats')
+        bus = self.printer.lookup_object('_fake_bus')
+        if (bus.pause_on_phase == 'post_load_select'
+                and self.select_t3_calls == 2):
+            ps.state = 'paused'
         if ps.state == 'printing':
             self.printer.lookup_object(
                 'filament_switch_sensor filament_sensor_4').set_enabled(True)

@@ -89,6 +89,10 @@ class I8SevenColor:
                                                  minval=3., maxval=40.)
         # straight-feed speed once moving (bench: ~33 mm/s incl. ~1 s spin-up)
         self.fast_rate = config.getfloat('fast_rate', 30., minval=5., maxval=60.)
+        # drop duplicate back-to-back IDLE / unclamp frames and skip unclamping
+        # between nano_load and sync_load on the same slot
+        self.trim_redundant_frames = config.getboolean(
+            'trim_redundant_frames', False)
         # measuring-wheel distance checks (each read can take ~6 s on a busy bus)
         self.verify_wheel = config.getboolean('verify_wheel', False)
         # lane-4 odometer pulses required during the purge (0 = no check)
@@ -490,10 +494,10 @@ class I8SevenColor:
             return self._nano_unload_fast(slot)
         return self._nano_unload_slow(slot)
 
-    def nano_load(self, slot):
+    def nano_load(self, slot, unclamp=True):
         if self.fast_moves:
-            return self._nano_load_fast(slot)
-        return self._nano_load_slow(slot)
+            return self._nano_load_fast(slot, unclamp=unclamp)
+        return self._nano_load_slow(slot, unclamp=unclamp)
 
     def _wheel_safe(self, slot):
         if not self.verify_wheel:
@@ -535,7 +539,8 @@ class I8SevenColor:
             self.reactor.pause(self.reactor.monotonic()
                                + self.park_extra / 40. + 0.5)
             pulled += self.park_extra
-        self._set_idle()
+        if not self.trim_redundant_frames:
+            self._set_idle()
         self._unclamp(slot)
         w1 = self._wheel_safe(slot)
         moved = (w0 - w1) if (w0 is not None and w1 is not None) else None
@@ -548,21 +553,23 @@ class I8SevenColor:
                               "(snag?)" % (slot, moved, pulled))
         return pulled - self.park_extra, pulled
 
-    def _nano_load_fast(self, slot):
+    def _nano_load_fast(self, slot, unclamp=True):
         """Straight feed until the lane-4 sensor triggers, keep going for
         load_past_sensor mm (timed at fast_rate), then stop."""
         if self._sensor():
             raise ChangeError("lane-4 sensor already detects filament")
         t0 = self.reactor.monotonic()
         w0 = self._wheel_safe(slot)
-        self._set_idle()
+        if not self.trim_redundant_frames:
+            self._set_idle()
         r = self._feed_straight(slot)
         if r != RES_OK:
             logging.warning("i8_7c: straight feed %s -> %s, slow fallback",
                             slot, self._res(r))
-            return self._nano_load_slow(slot)
+            return self._nano_load_slow(slot, unclamp=unclamp)
         start = self.reactor.monotonic()
         hit = False
+        aborted = False
         try:
             while self.reactor.monotonic() - start < self.fast_load_timeout:
                 if self._sensor():
@@ -570,6 +577,9 @@ class I8SevenColor:
                     break
                 self._check_abort()
                 self.reactor.pause(self.reactor.monotonic() + 0.05)
+        except Exception:
+            aborted = True
+            raise
         finally:
             if hit and self.load_past_sensor:
                 # keep the straight feed running for the last stretch to the
@@ -581,16 +591,21 @@ class I8SevenColor:
                 logging.warning("i8_7c: straight stop %s, fallback stop",
                                 self._res(rs))
                 self._stop(slot)
+            if aborted and self.trim_redundant_frames:
+                self._unclamp(slot)
         t_feed = self.reactor.monotonic() - start
         if not hit:
             # slow, stall-tolerant feed for the rest (jam -> clear error)
             logging.warning("i8_7c: fast load %s: no sensor after %.1f s, "
                             "slow fallback", slot, t_feed)
             self._set_idle()
-            return self._nano_load_slow(slot)
+            return self._nano_load_slow(slot, unclamp=unclamp)
         extra = self.load_past_sensor
-        self._set_idle()
-        self._unclamp(slot)
+        if not self.trim_redundant_frames:
+            self._set_idle()
+            self._unclamp(slot)
+        elif unclamp:
+            self._unclamp(slot)
         w1 = self._wheel_safe(slot)
         fed = (w1 - w0) if (w0 is not None and w1 is not None) else -1
         logging.info("i8_7c: fast load %s sensor after %.1f s, wheel %.0f mm "
@@ -619,7 +634,7 @@ class I8SevenColor:
         logging.info("i8_7c: unload %s cleared=%d total=%d", slot, cleared, pulled)
         return cleared, pulled
 
-    def _nano_load_slow(self, slot):
+    def _nano_load_slow(self, slot, unclamp=True):
         """Feed in steps until lane-4 sensor triggers, then load_past_sensor."""
         if self._sensor():
             raise ChangeError("lane-4 sensor already detects filament")
@@ -643,22 +658,41 @@ class I8SevenColor:
         if extra:
             # pushes up to the lane drive; 0x03 (stall at contact) is expected
             self._feed(slot, extra)
-        self._stop(slot)
-        self._unclamp(slot)
+        if not self.trim_redundant_frames:
+            self._stop(slot)
+            self._unclamp(slot)
+        elif unclamp:
+            self._unclamp(slot)
         logging.info("i8_7c: load %s fed=%d (+%d)", slot, fed, extra)
         return fed
 
     def sync_load(self, slot):
         """Extruder and Nano push together (Creality sync pattern)."""
         res = []
-        for _ in range(self.sync_count):
-            self._check_abort()
-            self._run("M400\nG91\nG0 E%.2f F180\nG90" % (self.sync_e,))
-            r = self._feed(slot, self.sync_box)
-            self._run("M400")
-            self._stop(slot)
-            res.append(r)
-        self._unclamp(slot)
+        if not self.trim_redundant_frames:
+            for _ in range(self.sync_count):
+                self._check_abort()
+                self._run("M400\nG91\nG0 E%.2f F180\nG90" % (self.sync_e,))
+                r = self._feed(slot, self.sync_box)
+                self._run("M400")
+                self._stop(slot)
+                res.append(r)
+            self._unclamp(slot)
+        else:
+            stopped = False
+            try:
+                for _ in range(self.sync_count):
+                    stopped = False
+                    self._check_abort()
+                    self._run("M400\nG91\nG0 E%.2f F180\nG90" % (self.sync_e,))
+                    r = self._feed(slot, self.sync_box)
+                    self._run("M400")
+                    self._stop(slot)
+                    stopped = True
+                    res.append(r)
+            finally:
+                if not stopped:
+                    self._unclamp(slot)
         # EXTRUDE_ERR6 on every round is common when the spool drags a little
         # and the extruder grabs anyway (Mario test, slot A x2): log only. The
         # odometer-checked purge that follows is the real grab test.
@@ -714,14 +748,24 @@ class I8SevenColor:
             self.lane4_slot = None
             self._save_state()
             # 3. new slot up to the lane drive
-            self.nano_load(slot)
-            # the new slot is in lane 4 now, gripped or not: record it so a
-            # failed grab only needs SEVENC_ENGAGE, not SEVENC_SET_SLOT
-            self.lane4_slot = slot
-            self._save_state()
-            # 4. select lane 4 and pull it in with the Nano pushing
-            self._run(go_chute)
-            self._select_lane4()
+            self.nano_load(slot, unclamp=not self.trim_redundant_frames)
+            clamped_before_sync = self.trim_redundant_frames
+            try:
+                # the new slot is in lane 4 now, gripped or not: record it so a
+                # failed grab only needs SEVENC_ENGAGE, not SEVENC_SET_SLOT
+                self.lane4_slot = slot
+                self._save_state()
+                # 4. select lane 4 and pull it in with the Nano pushing
+                self._run(go_chute)
+                self._select_lane4()
+                clamped_before_sync = False
+            except Exception:
+                if clamped_before_sync:
+                    try:
+                        self._unclamp(slot)
+                    except Exception:
+                        logging.exception("i8_7c: unclamp after failed load")
+                raise
             # 5. purge + wipe at the chute (the purge checks the grab)
             self._grab_and_purge(slot, gcmd)
             self._run("BOX_NOZZLE_CLEAN\nM400")
@@ -1017,7 +1061,8 @@ class I8SevenColor:
             last = w
             if still >= 3:
                 break
-        self._set_idle()
+        if not self.trim_redundant_frames:
+            self._set_idle()
         ru = self._unclamp(slot)
         moved = [x for x in samples if abs(x - samples[-1]) >= 0.2]
         t_move = 0.5 * (len(moved) + 1)
@@ -1055,7 +1100,8 @@ class I8SevenColor:
                     if res != RES_OK:
                         break
                     done += step
-                self._set_idle()
+                if not self.trim_redundant_frames:
+                    self._set_idle()
                 unc = self._unclamp(slot)
                 report.append("%s: %s %d mm, release %s (%.0f s)" % (
                     slot, 'retracted' if res == RES_OK else
@@ -1072,6 +1118,11 @@ class I8SevenColor:
 
     def cmd_NANO_STOP(self, gcmd):
         slot = self._slot_param(gcmd)
+        if self.trim_redundant_frames:
+            r = self._unclamp(slot)
+            gcmd.respond_info("i8-7c: %s stop, unclamp %s"
+                              % (slot, self._res(r)))
+            return
         self._stop(slot)
         gcmd.respond_info("i8-7c: %s stop, unclamp %s"
                           % (slot, self._res(self._unclamp(slot))))
