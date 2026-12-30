@@ -41,10 +41,13 @@ set **Multiplier = 0.13**. A printer preset cannot set it.
   The exact purge needed is **unknown until tested on hardware**; `80 mm³` is only a rough starting guess.
   Do **not** raise the global flush multiplier, because that would also raise stock lanes `T0`–`T2`; instead keep
   `Multiplier = 0.13` and edit the **`T3`–`T6` × `T3`–`T6`** cells **per pair** in Orca's **Flushing volumes** matrix
-  (higher for dark-to-light pairs, lower for light-to-dark, tuned by color-transition test prints). Use the separate
-  `0.20mm Standard Chute-Free @SPARKX i8 (i8-7c)` process preset (prime tower ON, flush into infill ON) and check the
-  sliced G-code with `i8_postprocess.py --check-purge --min-purge-mm3 80`. Note that `--check-purge`'s infill total
-  counts **all** infill extruded before the first visible model feature (not only what Orca intended as flush).
+  (higher for dark-to-light pairs, lower for light-to-dark, tuned by color-transition test prints). Note *(to be
+  checked in your Orca version)*: Orca multiplies each cell by the global multiplier, so use
+  `cell = wanted_mm3 / multiplier` (for example, `80 / 0.13 ≈ 615` for a ~80 mm³ starting guess) and **confirm the
+  actual flushed volume in the sliced G-code** with `i8_postprocess.py --check-purge --min-purge-mm3 80`. Use the
+  separate `0.20mm Standard Chute-Free @SPARKX i8 (i8-7c)` process preset (prime tower ON, flush into infill ON). Note
+  that `--check-purge`'s infill total counts **all** infill extruded before the first visible model feature (not only
+  what Orca intended as flush).
 
 ## Colors
 - 4 colors: works on stock firmware, exactly like Creality Print.

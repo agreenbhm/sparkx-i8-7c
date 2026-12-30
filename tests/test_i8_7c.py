@@ -1588,6 +1588,54 @@ class TestI8SevenColorBaseline(unittest.TestCase):
         finally:
             p2.cleanup()
 
+    def test_documented_copy_paste_config_blocks_refused_at_zero_and_work_measured(self):
+        # Parse both copy-paste [i8_7c] config blocks from docs/faster-swaps.md:
+        # 1. As printed (blade_to_nozzle_mm: 0), Klipper MUST refuse to start.
+        # 2. Once replaced with a measured value (30), both pass startup +
+        #    klippy:ready validation and complete a direct Nano-to-Nano swap.
+        import os
+        import re
+        from tests.fake_klipper import FakeConfig
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        doc_path = os.path.join(repo_root, 'docs', 'faster-swaps.md')
+        with open(doc_path) as f:
+            doc = f.read()
+        blocks = re.findall(r'```ini\n(\[i8_7c\]\n.*?)```', doc, re.S)
+        self.assertEqual(len(blocks), 2, "expected 2 [i8_7c] ini blocks in docs/faster-swaps.md")
+        for idx, block in enumerate(blocks):
+            opts = {}
+            for line in block.splitlines()[1:]:
+                code = line.split('#', 1)[0].strip()
+                if not code or ':' not in code:
+                    continue
+                k, v = code.split(':', 1)
+                opts[k.strip()] = v.strip()
+            self.assertEqual(opts.get('blade_to_nozzle_mm'), '0')
+
+            # 1. As printed: MUST be refused at startup
+            p_refuse = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                                   extrude_accel=500.0)
+            try:
+                with self.assertRaises(FakeConfig.error):
+                    p_refuse.build_addon(opts, initial_slot='A')
+            finally:
+                p_refuse.cleanup()
+
+            # 2. With measured value (30): starts and completes direct swap
+            measured_opts = dict(opts, blade_to_nozzle_mm='30')
+            p_ok = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                               extrude_accel=500.0)
+            try:
+                addon, _ = p_ok.build_addon(measured_opts, initial_slot='A')
+                self.assertEqual(addon.purge_mode, 'slicer')
+                self.assertEqual(addon.fast_push, idx == 1)
+                p_ok.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_ok.gcode.responses))
+                self.assertEqual(addon.lane4_slot, 'B')
+                self.assertEqual(p_ok.print_stats.state, 'printing')
+                self.assertFalse(any('X277' in s for s in p_ok.gcode.scripts))
+            finally:
+                p_ok.cleanup()
+
 
 if __name__ == '__main__':
     unittest.main()

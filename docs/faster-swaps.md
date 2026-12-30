@@ -1,8 +1,9 @@
 # Faster CFS Nano Swaps (`T3`–`T6`) on SPARKX i8 (`sparkx-i8-7c`)
 
-Analysis, time budget, ranked optimizations, code changes (branch `faster-swaps`), and offline simulation
-results for cutting the measured **84–90 s** warm in-print lane-4 swap time (`docs/recon.md`, *7-color print
-with fast swaps*) without reducing grab reliability or compromising flush completeness.
+Analysis, time budget, ranked optimizations, chute-free (`purge_mode: slicer`), `fast_push`,
+`SEVENC_BENCH_PUSH`, and offline simulation results for cutting the measured **84–90 s** warm in-print
+lane-4 swap time (`docs/recon.md`, *7-color print with fast swaps*) without reducing grab reliability or
+compromising flush completeness.
 
 > **Scope & verification notice:** No printer or lab host was contacted. Every number from `docs/recon.md` or
 > stock configs is marked **measured** (citing section/test/option name); every derived figure or simulator
@@ -10,24 +11,116 @@ with fast swaps*) without reducing grab reliability or compromising flush comple
 
 ---
 
-## Recommended Hardware Test Order
+## What to Do First (Hardware Test Order)
 
-Enable and prove one group at a time (start idle warm, then short test print):
+Enable and prove one group at a time (idle cold/warm first, then a short test print):
 
-1. **Slicer analysis first (zero firmware risk):** Run `slicer/orca/i8_postprocess.py --analyze-lanes` on a
-   sliced 7-color file, reassign the recommended 3 filaments to lanes 1–3 in Orca, and re-slice.
-2. **Frame deduplication:** Enable `trim_redundant_frames: True` alone (5 exact duplicate frames + 2 pre-sync
-   unclamp frames dropped). Confirm clean swaps, standalone `SEVENC_NANO_LOAD`, and abort unclamp.
-3. **2-round sync & per-print preload:** Enable `sync_stop_each_round: False`, `sync_count: 2`,
-   `sync_e_mm: 19.5`, `sync_nano_mm: 20`, then `preload_per_swap: False`. Confirm 0 grab retries across all
-   4 slots (including slot A with `EXTRUDE_ERR6`).
-4. **Motion overlaps, one option at a time:** `cut_retract_speed: 1800` -> `travel_speed: 24000` ->
-   `overlap_chute_unload: True` -> `skip_warm_chute_before_cut: True` (test both warm and cold starts).
-5. **Higher-risk speedups last:** `sync_count: 1` (`sync_e_mm: 35`, `sync_nano_mm: 36`), and separately
-   `skip_redundant_select: True` (10 consecutive swaps across A–D to verify lane-4 drive seating).
-6. **`retract_before_cut` as its own separate series:** Measure `blade_to_nozzle_mm` cold on the powered-off
-   hotend, step `retract_before_cut_mm` up from 5 mm checking every unloaded strand for a square cut end, and
-   run dark-to-light purge tests on the printer before considering any change to `purge_mm`.
+1. **(a) Slicer lane analysis (zero firmware risk):** Run `slicer/orca/i8_postprocess.py --analyze-lanes` on a
+   sliced 7-color file, put the recommended 3 filaments on lanes 1–3 (`T0`–`T2`) in Orca, and re-slice.
+2. **(b) Measure `blade_to_nozzle_mm` cold:** On the powered-off hotend, measure directly from the cutter
+   blade plane to the nozzle orifice (never overestimate; see §3.3). Prove baseline speedups first if desired
+   (`trim_redundant_frames`, 2-round then 1-round sync, `preload_per_swap: False`, `cut_retract_speed: 1800`,
+   `travel_speed: 24000`, `overlap_chute_unload`).
+3. **(c) Idle check of stock `T3` at `X=-7, Y=130` and the cut:** Before any chute-free print, while idle and
+   warm, move to `X-7 Y130` (note `[limit_pos_detect] sg_baseline_end: -4` comments cutter arm contact starts
+   near `-5`, while `[box] pre_cut_pos_x: -7` is 18–30 mm clear of the cut trigger at `-25..-36.91`), run
+   stock `T3`, and verify it only switches the cam selector without XY travel or extrusion, and verify where
+   `BOX_MOVE_TO_CUT` stops afterward.
+4. **(d) Retract-before-cut steps from 5 mm:** Step `retract_before_cut_mm` up from `5 mm` (staying
+   `<= blade_to_nozzle_mm - retract_before_cut_margin_mm`, default margin `5 mm`, min `2 mm`), inspecting
+   every removed strand for a clean square cut end; stop and back off 5 mm at the first uncut/stringy end.
+5. **(e) `purge_mode: slicer` with SLOW push first (1-round sync `E35` / `Nano 36`):** Needs `L`
+   (`retract_before_cut_mm`) large enough that `fill_mm = (30 + L) - 35` satisfies the 4-pulse odometer floor
+   (`>= 13.4 mm` at `0.3` pulses/mm, so **`L >= 18.4 mm`** with `E35`; e.g. `L = 20 mm` -> `15 mm`, `~4.5`
+   pulses, which requires a cold-measured `blade_to_nozzle_mm` of **at least `25 mm`** with the default 5 mm
+   margin — only use `20 mm` after step (d) showed clean square cuts at `20 mm`; if your measured distance is
+   smaller, do **not** use the chute-free block and stay on the chute path). Pair with the separate Orca
+   preset `0.20mm Standard Chute-Free @SPARKX i8 (i8-7c)`, raise `T3`–`T6` × `T3`–`T6` flushing volumes per
+   pair, verify the sliced file with `i8_postprocess.py --check-purge --min-purge-mm3 80`, and prove clean
+   dark-to-light transitions before touching `fast_push`.
+6. **(f) `SEVENC_BENCH_PUSH` (idle, at the chute):** Run with small defaults first
+   (`SEVENC_BENCH_PUSH` -> `SPEEDS=30 REPEAT=2 SLOTS=ABCD`, 8 swaps, ~6 min). Check the reported
+   `stop_ack(min/med/max)`, `start_delay(min/med/max)`, `weak`/`no_grip`/`late` counts, and the plain verdict.
+   *Note: a running Klipper command cannot be cancelled except by emergency stop, so start small.*
+7. **(g) Enable `fast_push: True` ONLY if the bench supports it:** Only enable `fast_push` if the bench shows
+   zero misses, zero weak grabs, and max `stop_ack` comfortably below `0.50 s` (see independent model in
+   §3.8.3). Keep `fast_fill_below_blade: False` (safe `purge_speed` below the blade) and
+   `fast_push_max_failures: 2` (auto-reverts to slow sync if in-print bus latency is higher than idle). Check
+   `SEVENC_STATUS` after a real print for in-print `ack` and `start_delay` min/median/max.
+
+### Copy-Paste Starting Configs (Replace `blade_to_nozzle_mm` With Your Cold Measurement)
+
+**(e) Chute-free with slow 1-round sync** (direct `T1D` Nano-to-Nano swaps ~47.5 s simulated; validated in
+`tests/test_i8_7c.py`):
+
+```ini
+[i8_7c]
+wrap_tools: True
+slot_t3: A
+slot_t4: B
+slot_t5: C
+slot_t6: D
+auto_disable_box_print: True
+purge_mm: 30
+park_behind_mm: 120
+load_past_sensor_mm: 40
+trim_redundant_frames: True
+sync_stop_each_round: False
+sync_count: 1
+sync_e_mm: 35
+sync_nano_mm: 36
+preload_per_swap: False
+cut_retract_speed: 1800
+travel_speed: 24000
+skip_redundant_select: True
+blade_to_nozzle_mm: 0         # 0 = not measured, Klipper refuses to start. Enter your cold measurement.
+retract_before_cut_margin_mm: 5
+retract_before_cut_mm: 20     # only after step (d) showed clean cuts at 20 mm; needs blade_to_nozzle_mm >= 25 mm with 5 mm margin (if smaller, stay on chute path)
+retract_before_cut_speed: 1800
+retract_before_cut_dwell: 0.5
+purge_mode: slicer
+```
+
+**(g) Chute-free + `fast_push`** (only if `SEVENC_BENCH_PUSH` proves stop ack `< ~0.5 s` and zero misses;
+direct `T1D` swaps ~33.7 s simulated, safe `purge_speed` below blade; validated in `tests/test_i8_7c.py`):
+
+```ini
+[i8_7c]
+wrap_tools: True
+slot_t3: A
+slot_t4: B
+slot_t5: C
+slot_t6: D
+auto_disable_box_print: True
+purge_mm: 30
+park_behind_mm: 120
+load_past_sensor_mm: 40
+trim_redundant_frames: True
+sync_stop_each_round: False
+sync_count: 1
+sync_e_mm: 35
+sync_nano_mm: 36
+preload_per_swap: False
+cut_retract_speed: 1800
+travel_speed: 24000
+skip_redundant_select: True
+blade_to_nozzle_mm: 0         # 0 = not measured, Klipper refuses to start. Enter your cold measurement.
+retract_before_cut_margin_mm: 5
+retract_before_cut_mm: 20     # only after step (d) showed clean cuts at 20 mm; needs blade_to_nozzle_mm >= 25 mm with 5 mm margin (if smaller, stay on chute path)
+retract_before_cut_speed: 1800
+retract_before_cut_dwell: 0.5
+purge_mode: slicer
+fast_push: True
+fast_push_speed: 30
+fast_push_mm: 12
+fast_push_lead_mm: 10
+fast_push_stop_allowance: 0.30
+fast_push_max_surplus_mm: 8
+fast_push_max_stop_latency: 0.50
+fast_push_approach_mm: 5
+fast_push_max_failures: 2
+fast_fill_below_blade: False
+```
 
 ---
 
@@ -160,7 +253,7 @@ Savings below are **estimated ranges** relative to today's `klipper/i8_7c.cfg` (
 | **5** | **Hold auto-preload off across print swaps** (`preload_per_swap: False`) | **1.2–1.8 s** (swaps 2..N) | **2** | **Low** (restored on pause/cancel/end/error; inserting a spool mid-print defers preload until print ends) | Multi-swap test print: check Nano stays off during print, then insert a spool after print completes/pauses and confirm auto-preload triggers |
 | **6** | **Skip redundant post-load `go_chute` & `_select_lane4`** (`skip_redundant_select: True`) | **0.3–1.6 s** | 0 | **Medium — hardware unknown** (we do not know whether the second stock `T3` re-seats/re-tensions the lane-4 drive cam after Nano loading) | 10 consecutive swaps across A–D with `skip_redundant_select: True`: verify 0 grab retries and normal purge odometer counts |
 | **7** | **Slicer lane assignment & cross-layer ordering** (`i8_postprocess.py --analyze-lanes` + Orca Filament Sequence) | **Depends on the model** (0 s/swap, fewer swaps overall; see made-up example in §3.7) | N/A | **Very Low** (advice-only; user reassigns spools in Orca and re-slices) | Run `--analyze-lanes` on a real 7-color Orca file (e.g. Mario), reassign suggested 3 colors to lanes 1–3, re-slice and compare swap count |
-| **8** | **Retract before cut** (`blade_to_nozzle_mm`, `retract_before_cut_mm/speed/dwell`) | **-2.8 to -1.5 s** (adds pre-cut move/dwell; **old-colour volume removed reported separately**, see §3.3) | 0 | **Medium–High** if `blade_to_nozzle_mm` is overestimated (mitigated by 5 mm startup guard) | Measure cold `blade_to_nozzle_mm` directly, step `retract_before_cut_mm` up from 5 mm inspecting cut tips, then run colour-transition purge tests before touching `purge_mm` |
+| **8** | **Retract before cut** (`blade_to_nozzle_mm`, `retract_before_cut_margin_mm`, `retract_before_cut_mm/speed/dwell`) | **-2.8 to -1.5 s** in `purge_mode: chute` (adds pre-cut move/dwell; enables **~6–9 s** chute-free saving in `purge_mode: slicer`, see §3.8) | 0 | **Medium–High** if `blade_to_nozzle_mm` is overestimated (mitigated by configurable margin, default 5 mm, min 2 mm) | Measure cold `blade_to_nozzle_mm` directly, step `retract_before_cut_mm` up from 5 mm inspecting cut tips, then test `purge_mode: slicer` with color-transition prints |
 | **9** | **Background pre-stage while lanes 1–3 print** (analysis only, **no code**) | **Up to ~14–19 s** (only on swaps preceded by an L1–L3 segment) | 0 | **High** (unverified L4 unpinch/tip without cut; `serial_485` reactor-blocking `key93` shutdown risk) | First prove (a) `serial_485` never stalls Klipper reactor during print moves, (b) L4 filament pulls out cleanly after stock `T3->T0` without `BOX_MOVE_TO_CUT` |
 | **10** | **Shorten `park_behind_mm`** (120 -> 90 mm) | **1.5–1.8 s** | 0 | **High** (if sensor clears at 60 mm, tip stops at 70 mm < 83 mm hub -> hub jam) | Not recommended unless hub+PTFE run is shortened and measured |
 | **—** | **Smaller `purge_mm` or faster `purge_speed > F240`** | **0 s claimed** (disallowed by flush & ~9.6 mm³/s limit) | 0 | **High** (incomplete colour flush / extruder slip) | Do not shrink `purge_mm` without colour-transition purge tests on hardware; do not exceed ~9.6 mm³/s (`F240`) |
@@ -250,7 +343,7 @@ Implemented behind opt-in config options in commit `e58f224` (`blade_to_nozzle_m
     the cam selector and 4-to-1 hub -> **jam**.
   - Startup validation in `I8SevenColor.__init__` **refuses to start** (`config.error`) if
     `retract_before_cut_mm > 0` and either `blade_to_nozzle_mm == 0` (unmeasured) or
-    `retract_before_cut_mm > blade_to_nozzle_mm - 5` (minimum 5 mm safety margin).
+    `retract_before_cut_mm > blade_to_nozzle_mm - retract_before_cut_margin_mm` (default `5 mm`, minimum `2 mm`).
 - **How to measure `blade_to_nozzle_mm` safely *(inferred, untested)*:**
   - That distance is **not in this repo** (`buffer_empty_len: 30` in `box.cfg`/`quad_rack.cfg` is cutter-blade
     to extruder gears, *not* blade to nozzle tip).
@@ -264,21 +357,26 @@ Implemented behind opt-in config options in commit `e58f224` (`blade_to_nozzle_m
 - **Speed, dwell, snippet, and wall residue:**
   - Fast retract (`retract_before_cut_speed: 1800` mm/min = 30 mm/s) pulls molten filament cleanly out of the
     melt zone before stringing stretches. An optional brief dwell (`retract_before_cut_dwell`, e.g. `0.5 s`)
-    lets the narrowed neck cool slightly before shearing. When enabled, `skip_warm_chute_before_cut` is
-    automatically disabled so the pre-cut retract and dwell always happen over the chute, never over the part.
-  - The short cut-off tip snippet remains below the blade and is pushed out by the incoming filament. Because a
-    thin film of old colour (**wall residue**) still coats the melt-zone walls, a purge is **still required**.
+    lets the narrowed neck cool slightly before shearing. In **`purge_mode: chute`**, `skip_warm_chute_before_cut`
+    is automatically disabled so pre-cut retract and dwell happen over the chute; in **`purge_mode: slicer`**
+    (direct `T1D` swaps only, see §3.8), they happen beside the bed at `pre_cut_pos` (`X=-7, Y=130`), never
+    over the part.
+  - The short cut-off tip snippet starts **right at the cutter blade plane** (`30 mm` past the extruder gears),
+    with `L` mm of emptied hotend below it down to the nozzle. Incoming filament therefore contacts the stub
+    at the blade (`30 mm`), not after `L` mm, and pushes that stub down into the emptied space. Because a thin
+    film of old colour (**wall residue**) still coats the melt-zone walls, a purge is **still required** (at
+    the chute in `chute` mode, or in Orca's prime tower + infill in `slicer` mode).
   - Because the cut still occurs at the fixed blade plane, the upper strand starts at the exact same position
-    as a normal cut — post-cut `E-50` and `unload_clear_mm: 40` do not change.
-- **Old-colour volume removed vs time saved (reported separately):**
+    as a normal cut — post-cut `E-50` and `unload_clear_mm: 40` do not change. Orca's own toolchange retract
+    (`retract_length_toolchange: 0.8 mm`) sits inside the `>= 2 mm` blade margin and cancels on unretract.
+- **Old-colour volume removed vs time saved:**
   - Pulling back `L` mm before cutting removes **`L × 2.405 mm³`** of bulk old colour from the hotend before
     the cut (e.g. `L = 15 mm` removes **36.1 mm³**; `L = 20 mm` removes **48.1 mm³**; `L = 25 mm` removes
     **60.1 mm³**).
-  - However, the emptied `L` mm of hotend must be **refilled** when the new filament arrives, and the pre-cut
-    retract + dwell + chute move adds **~1.5–2.8 s** before the cut.
-  - Therefore, **retract-before-cut saves zero swap time on its own**: a lower `purge_mm` may follow **only
-    from actual colour-transition purge tests on the printer** confirming that the shorter stub plus wall
-    residue clears cleanly (never assumed offline, and never by exceeding ~9.6 mm³/s).
+  - In **`purge_mode: chute`**, retract-before-cut saves zero swap time on its own (adds ~1.5–2.8 s before
+    the cut, and `purge_mm` may only be lowered after physical dark-to-light purge tests). In
+    **`purge_mode: slicer`** (§3.8), the emptied `L` mm lets direct Nano-to-Nano swaps skip the chute visit,
+    30 mm purge, and nozzle wipe altogether and hand flushing to Orca's prime tower + infill.
 
 ### 3.4 Background Preparation While Lanes 1–3 Print (Analysis Only — No Code)
 
@@ -390,6 +488,125 @@ Implemented in commit `61f05f7` behind opt-in `--analyze-lanes` (default output 
    - `--analyze-lanes` counts these layers and estimates the lost time. Users can recover them in Orca via
      **Plate settings -> Filament sequence (Customize)** for affected layer ranges.
 
+### 3.8 Chute-Free Swaps (`purge_mode: slicer`), `fast_push`, and `SEVENC_BENCH_PUSH`
+
+All features in this section are **opt-in** (default off) and **untested on hardware**.
+
+#### 3.8.1 Chute-Free Swaps (`purge_mode: slicer`)
+
+- **Which swaps use the chute-free path:** ONLY **direct Nano-to-Nano warm in-print swaps** where
+  `quad_rack.current_tnn == 'T1D'` at entry (read *before* any select), the nozzle is already at target temp,
+  `filament_sensor_4` sees a known `lane4_slot`, and the lane-4 odometer object exists.
+- **Which swaps still use today's chute path unchanged:**
+  - Stock lane to Nano (`T0`/`T1`/`T2` -> `T3`–`T6`, or `current_tnn is None`): closed `quad_rack` leaves lane
+    4's tip position and melt-zone contents unknown after another lane printed, so pulling `L` does not
+    guarantee `L` mm of empty hotend.
+  - Cold nozzle, idle (`standby`), paused, first-load (empty sensor), unknown slot, or missing lane-4
+    odometer (decided *before* the cut and logged).
+  - Slow-sync fallback when `fast_push` has auto-disabled mid-print and slow sync cannot meet the 4-pulse
+    grip floor.
+- **Parking & cut coordinates:** Parks at `[box] pre_cut_pos_x/y` (`X=-7, Y=130`, 7 mm left of the `0..260`
+  bed, well within `stepper_x: -45..277` and 18–30 mm clear of the cut trigger at `-25..-36.91`). Note that
+  `[limit_pos_detect] sg_baseline_end: -4` comments cutter-arm contact starts near `-5`, so check `X=-7` and
+  stock `T3` while idle before printing. A defensive check moves back to `(-7, 130)` if `BOX_MOVE_TO_CUT`
+  ever ends at `X >= 0`.
+- **Extruder-only grip check & chute fallback:** Because the Nano pushing also turns the lane-4 odometer,
+  grip is judged strictly on `fill_mm` extruded *after* the Nano is stopped and unclamped. Startup refuses any
+  config with fewer than **4.0 expected pulses** (`>= 13.4 mm` at `0.3` pulses/mm). On a grip failure (not a
+  print pause), the head moves to the chute once and runs slow `sync_load` + `_purge_checked` +
+  `BOX_NOZZLE_CLEAN`; if that also fails, the existing pause fires naming `SEVENC_ENGAGE SLOT=<slot>`.
+- **Slicer setup (`slicer/orca/`):** Use the separate preset
+  `0.20mm Standard Chute-Free @SPARKX i8 (i8-7c)` (prime tower ON, flush into infill ON). Stock `T0`–`T2`
+  changes do **not** flush at the chute (they switch in ~1.6 s and purge ~27 mm³ on the prime tower at
+  multiplier `0.13`); keep `Multiplier = 0.13` and raise the **`T3`–`T6` × `T3`–`T6`** cells **per pair**
+  (`cell = wanted_mm3 / multiplier`, e.g. `~615` for an `80 mm³` starting guess — *to be checked in your Orca
+  version*), then verify the sliced file with `i8_postprocess.py --check-purge --min-purge-mm3 80`.
+
+#### 3.8.2 `fast_push` Mechanics, Start Delay, Stop Latency & Surplus Arithmetic
+
+- **How it works:** Selects lane 4 *before* starting `0x10/00` straight feed. On `filament_sensor_4` hit,
+  records and saves `lane4_slot = slot` immediately, queues one continuous `G1 E` move early enough that the
+  extruder is turning before the tip reaches the gears (`load_past_sensor_mm = 40 mm`), flushes lookahead and
+  reads the real schedule via `toolhead.get_last_move_time()` and `mcu.estimated_print_time()` (accounting
+  for Klipper's lookahead/`BUFFER_TIME_START` delay, ~`0.25 s` *inferred* on Creality's fork, and
+  `max_extrude_only_accel`), keeps the extruder turning over `fast_push_stop_allowance` (`0.30 s`) inside the
+  pre-blade room (`30 - 5 = 25 mm`), sends `0x10/02` (never `IDLE` first) measuring real send-to-ack time
+  `t_ack`, then unclamps.
+- **Why default `fast_push_speed = 30` mm/s (matched to `fast_rate`):**
+  - Speeds `> fast_rate` are refused at startup and in the bench (extruder would fight the clamped Nano).
+  - At matched `30 mm/s`, nominal surplus rate `(v_nano - v_ext) = 0 mm/s`, so stop-ack latency up to
+    `fast_push_stop_allowance` (`0.30 s`) builds **0 mm** nominal surplus.
+  - **Extruder vs stopped clamped Nano trade-off:** On a quiet bus (`t_ack = 0.03 s`), the extruder pulls in
+    tension for `0.27 s` (~`8 mm`) against a stopped clamped Nano before unclamp (low 0.3 A extruder torque;
+    similar to `EXTRUDE_ERR6` in `sync_load`), whereas if the extruder stopped early while the Nano kept
+    feeding on a busy bus (`0.5 s`), the Nano would drive `15+ mm` of hard compressive buckling into the hub.
+    Keeping `fast_push_stop_allowance = 0.30 s` inside the 25 mm pre-blade room bounds both sides.
+- **Surplus table (`v_nano = 30`, `fast_push_mm = 12`, `t_allow = 0.30 s`, `S_max = 8 mm`, `max_ack = 0.50 s`):**
+
+  | `v_ext` | `t_push` | `t_ack = 0.0 s` | `t_ack = 0.3 s` | `t_ack = 0.6 s` | `t_ack = 1.5 s` |
+  |---:|---:|---|---|---|---|
+  | `10 mm/s` | `0.10 s` | `2.0 mm` (OK) | `8.0 mm` (OK) | `17.0 mm` (**FAIL**) | `44.0 mm` (**FAIL**) |
+  | `20 mm/s` | `0.50 s` | `5.0 mm` (OK) | `8.0 mm` (OK) | `17.0 mm` (**FAIL**) | `44.0 mm` (**FAIL**) |
+  | `30 mm/s` | `0.40 s` | `0.0 mm` (OK) | `0.0 mm` (OK) | `9.0 mm` (**FAIL**) | `36.0 mm` (**FAIL**) |
+
+- **Real Nano speed up to 37 mm/s & worst overshoot:** At `37 mm/s` (Creality comment in `docs/recon.md`),
+  gear contact comes `40/30 - 40/37 = 0.252 s` early (`+7.6 mm` extra extruder advance at `30 mm/s`). With
+  `fast_push_lead_mm = 10` (`0.333 s`), the extruder is still turning `0.08 s` before contact; coupled motion
+  ends at `21.0 + 7.6 = 28.6 mm` (**still before the 30 mm blade**), and `slicer` mode subtracts `7.6 mm`
+  from `fill_mm` so even at `37 mm/s` total advance stays inside `30 + L` (**0 mm nozzle overshoot**; at
+  nominal `30 mm/s`, the prime tower primes the ~`18 mm³` headroom).
+- **Below the blade:** Because the cut-off stub starts **right at the blade (`30 mm`)**, below-blade fill
+  defaults to safe `purge_speed` (`fast_fill_below_blade: False`). On the chute path after another lane
+  (`T1A`–`T1C`), `L` is treated as `0` and fast motion always stops strictly before the blade.
+- **Why extending `fast_push_stop_allowance` below the blade was assessed and NOT built:**
+  - At `L <= 15 mm`, reserving the 4-pulse grip floor (`>= 13.4 mm`) + `37 mm/s` overshoot (`7.6 mm`) leaves
+    `< 24 mm`, adding **0.0 s** of extra allowance.
+  - Even at `L = 20 mm`, extending allowance to `~0.55–0.60 s` (a) shrinks the extruder-only grip segment to
+    the 4-pulse edge (`~14 mm`), (b) doubles quiet-bus pull against a stopped clamped Nano (`8 -> 17 mm`),
+    (c) pushes the detached stub at 30 mm/s while clamped, and (d) breaks if real Nano speed differs from
+    `fast_rate` (`37 mm/s` builds `~9 mm` surplus before any late stop; `25 mm/s` slips in tension).
+- **Late-stop chute fallback & auto-disable:** Any late start, late stop (`> 0.50 s`), or excess surplus
+  (`> 8 mm`) is **never counted as a success**: the swap falls back once to chute `sync_load` +
+  `_purge_checked` + `BOX_NOZZLE_CLEAN` (note: `sync_load` then pushes `sync_count * sync_e_mm` more down the
+  chute, which is harmless over the chute). After `fast_push_max_failures` (default `2`, `0` = never)
+  consecutive in-print failures (late start, late stop, no grip, or straight-feed fallback), `fast_push`
+  disables itself for the rest of that print with one message (and switches to the chute path if slow sync
+  cannot meet the 4-pulse slicer grip floor), resetting on the next print.
+
+#### 3.8.3 Independent Latency Sensitivity Model (Why `fast_push` Needs Fast Stop Acks)
+
+An independent bus-latency model of warm direct Nano-to-Nano swaps shows that **`fast_push` only pays off if
+`0x10/02` stop frames are acknowledged within ~0.5 s**; above ~0.5 s every swap takes the late-stop chute
+fallback and becomes ~20 s slower than slow sync:
+
+| Wait per bus frame (independent model) | `fast_push` (slicer) | Slicer mode, 1-round slow sync | Today (`purge_mm: 30`) |
+|---|---:|---:|---:|
+| `0.2 s` | **40 s** | 51 s | 71 s |
+| `0.4 s` | **42 s** | 53 s | 75 s |
+| `0.6 s` | **75 s** *(late)* | **55 s** | 80 s |
+| `0.9 s` | **81 s** *(late)* | **59 s** | 87 s |
+
+Because `docs/recon.md` measured `0.03 s` for `0x10/02` on a quiet bus while ordinary unload/load frames
+averaged `0.6–0.9 s` in print, **only `SEVENC_BENCH_PUSH` plus in-print `SEVENC_STATUS` measurements on real
+hardware can settle whether `fast_push` is faster on a given printer**.
+
+#### 3.8.4 `SEVENC_BENCH_PUSH` Procedure (Idle Only, Always at Chute)
+
+- Run `SEVENC_BENCH_PUSH` (safe defaults: `SLOTS=ABCD SPEEDS=30 REPEAT=2` = 8 swaps, ~6 min, ~480 mm PLA;
+  pass `SPEEDS=10,20,30 REPEAT=3` only after a small run succeeds).
+- **Cannot be cancelled mid-run except by emergency stop**, so always start small. Before moving, it prints
+  swap count, rough time, and filament used; it always purges at the chute regardless of `purge_mode` and
+  restores the prior nozzle target (`0` if it was off), sensor, odometer, preload, and G-code state on
+  success or error.
+- Reports per attempt: slot, speed, pulses seen/expected, grip (`YES` >= half expected, `WEAK` between
+  `min_purge_pulses` and half — not a pass, `NO` < `min_purge_pulses`), timing (`OK`/`LATE_START`/`LATE_STOP`),
+  real `ack`, `start_delay`, nominal & worst-case `37 mm/s` surplus, and seconds.
+- Stops automatically on the first jam-like error OR **3 consecutive ungripped (`NO`) attempts** (to avoid
+  grinding standing filament for `purge_mm`).
+- Prints a per-speed summary table, fastest zero-miss/zero-weak/on-time speed, overall min/median/max
+  `stop_ack` and `start_delay`, and a plain verdict. Remember **idle bus latency may be lower than in-print
+  latency** — check `SEVENC_STATUS` after a real print for in-print `fast_push` ack and start-delay stats.
+
 ---
 
 ## 4. Real Bugs Found & Fixed (With Code Locations)
@@ -412,14 +629,18 @@ the fake Klipper harness (`tests/fake_klipper.py`). **All times are simulated es
 `docs/recon.md` (low / nominal / high bus-overhead profiles: `0.60/1.25 s`, `0.75/1.50 s`, `0.90/1.75 s` for
 unload-load / sync frames) — never hardware measurements.**
 
-| Configuration (warm in-print swap, `purge_speed: 240` = 9.6 mm³/s) | Nano Bus Frames | Sim. Low | Sim. Nominal | Sim. High | Est. Delta vs `current_cfg_30mm` (nom.) |
-|---|---:|---:|---:|---:|---:|
-| `baseline_60mm` (`1d02f75` defaults, `purge_mm: 60`, matches *7-color print with fast swaps*) | **25** | 82.5 s | **86.8 s** | 91.9 s | +7.5 s *(already banked in `i8_7c.cfg`)* |
-| `current_cfg_30mm` (`1d02f75` code + `i8_7c.cfg` `purge_mm: 30`) | **25** | 75.0 s | **79.3 s** | 84.4 s | baseline (`0.0 s`) |
-| `tier1_trim_frames` (+ `trim_redundant_frames: True`) | **18** (-7) | 69.5 s | **72.9 s** | 76.4 s | **-6.4 s** |
-| `tier2_sync2_nopreload` (+ `sync_stop_each_round: False`, `sync_count: 2`, `E19.5/Nano 20`, `preload_per_swap: False`, swap 2+) | **11** (-14) | 62.4 s | **64.3 s** | 66.4 s | **-15.0 s** |
-| `tier3_sync1_overlaps` (+ `sync_count: 1`, `E35/Nano 36`, `cut_retract_speed: 1800`, `travel_speed: 24000`, `skip_warm_chute_before_cut`, `overlap_chute_unload`, `skip_redundant_select`) | **10** (-15) | 52.3 s | **53.9 s** | 55.8 s | **-25.4 s** *(~-32.9 s vs 60 mm baseline)* |
-| `tier3_plus_retract_before_cut` (Tier 3 + `blade_to_nozzle_mm: 30`, `retract_before_cut_mm: 20`, `dwell: 0.5`, `purge_mm: 30` held constant) | **10** (-15) | 55.1 s | **56.7 s** | 58.6 s | **-22.6 s** *(removes 48.1 mm³ old colour before cut; purge unchanged pending hardware tests)* |
+| Configuration (warm in-print swap, `purge_speed: 240` = 9.6 mm³/s; `fast_push` assumes quiet `0.25 s` stop ack) | Entry lane | Nano Bus Frames | Sim. Low | Sim. Nominal | Sim. High | Est. Delta vs `current_cfg_30mm` (nom.) |
+|---|---|---:|---:|---:|---:|---:|
+| `baseline_60mm` (`1d02f75` defaults, `purge_mm: 60`, matches *7-color print with fast swaps*) | L1 (`T1A`) | **25** | 82.5 s | **86.8 s** | 91.9 s | +7.5 s *(already banked in `i8_7c.cfg`)* |
+| `current_cfg_30mm` (`1d02f75` code + `i8_7c.cfg` `purge_mm: 30`) | L1 (`T1A`) | **25** | 75.0 s | **79.3 s** | 84.4 s | baseline (`0.0 s`) |
+| `tier1_trim_frames` (+ `trim_redundant_frames: True`) | L1 (`T1A`) | **18** (-7) | 69.5 s | **72.9 s** | 76.4 s | **-6.4 s** |
+| `tier2_sync2_nopreload` (+ `sync_stop_each_round: False`, `sync_count: 2`, `E19.5/Nano 20`, `preload_per_swap: False`, swap 2+) | L1 (`T1A`) | **11** (-14) | 62.4 s | **64.3 s** | 66.4 s | **-15.0 s** |
+| `tier3_sync1_overlaps` (+ `sync_count: 1`, `E35/Nano 36`, `cut_retract_speed: 1800`, `travel_speed: 24000`, `skip_warm_chute_before_cut`, `overlap_chute_unload`, `skip_redundant_select`) | L1 (`T1A`) | **10** (-15) | 52.3 s | **53.9 s** | 55.8 s | **-25.4 s** *(~-32.9 s vs 60 mm baseline)* |
+| `tier3_plus_retract_before_cut` (Tier 3 + `blade_to_nozzle_mm: 30`, `retract_before_cut_mm: 20`, `dwell: 0.5`, `purge_mode: chute`) | L1 (`T1A`) | **10** (-15) | 55.1 s | **56.7 s** | 58.6 s | **-22.6 s** *(chute path; removes 48.1 mm³ old colour before cut)* |
+| `slicer_slow_sync1_direct` (`purge_mode: slicer`, slow 1-round sync `E35/Nano 36`, `L=20`, `15 mm` fill @ `F240`) | **Direct L4 (`T1D`)** | **10** (-15) | 45.8 s | **47.5 s** | 49.3 s | **-31.8 s** *(chute-free, recommended first)* |
+| `chute_fast_push_after_l1` (`purge_mode: slicer` + `fast_push: True`, after L1–L3 so takes chute path, stops fast before blade) | L1 (`T1A`) | **9** (-16) | 43.1 s | **43.9 s** | 45.5 s | **-35.4 s** *(only if stop ack <= 0.5 s)* |
+| `slicer_fast_push_safe` (`purge_mode: slicer` + `fast_push: True`, `fast_fill_below_blade: False`, safe `F240` below blade) | **Direct L4 (`T1D`)** | **9** (-16) | 32.9 s | **33.7 s** | 35.3 s | **-45.6 s** *(only if stop ack <= 0.5 s)* |
+| `slicer_fast_push_fast_fill` (`purge_mode: slicer` + `fast_push: True` + `fast_fill_below_blade: True`) | **Direct L4 (`T1D`)** | **9** (-16) | 30.2 s | **31.0 s** | 32.6 s | **-48.3 s** *(only if stop ack <= 0.5 s)* |
 
 ---
 
@@ -447,4 +668,26 @@ unload-load / sync frames) — never hardware measurements.**
    - Whether keeping auto-preload off (`0x0D 0F 00`) stays sticky across an entire multi-hour print without
      being reset by Nano heartbeats.
 5. **Real 7-color OrcaSlicer G-code corpus:** No real sliced Mario G-code file is in the repository, so
-   `--analyze-lanes` was tested on synthetic multi-layer G-code fixtures rather than the actual Mario file.
+   `--analyze-lanes` and `--check-purge` were tested on synthetic multi-layer G-code fixtures rather than the
+   actual Mario file. Also verify in Orca whether per-pair Flushing volumes cells multiply by the global
+   multiplier (`cell = wanted_mm3 / multiplier`).
+6. **Chute-free (`purge_mode: slicer`) hardware unknowns:**
+   - **Stock `T3` at `X=-7, Y=130`:** Untested whether closed `quad_rack` moves XY or extrudes when `T3` runs
+     at `X=-7`; also verify whether `X=-7` lightly touches the cutter lever (`sg_baseline_end: -4` comments
+     contact near `-5`).
+   - **Lane-4 tip position & shape after stock `T3 -> T0`:** Unknown where closed `quad_rack` parks lane 4's
+     tip when another lane prints (hardware check: run `T3 -> T0` warm, then inspect lane 4's tip position
+     and shape before ever considering chute-free swaps after `T0`–`T2`).
+   - **Ooze/stringing at `X=-7, Y=130`:** Off the bed, but no wiper; any string crosses the bed edge to the
+     prime tower.
+   - **Actual flush volume needed per colour pair:** `80 mm³` is only a starting guess; dark-to-light pairs
+     must be proven with physical purge prints.
+7. **`fast_push` hardware unknowns:**
+   - **Real `0x10/02` stop-ack latency in a live print** (vs `0.03 s` measured on a quiet idle bus).
+   - **Creality Klipper fork `BUFFER_TIME_START` / lookahead flush delay** (`0.25 s` is *inferred* from
+     mainline Klipper; `fast_push` measures it at runtime via `toolhead.get_last_move_time()` and
+     `mcu.estimated_print_time()`, which themselves must exist on the printer's Creality Klipper fork).
+   - **Real Nano straight-feed speed** (`~30–33 mm/s` observed vs `37 mm/s` Creality comment) and actual grab
+     curve at `10/20/30 mm/s` (to be measured by `SEVENC_BENCH_PUSH`).
+   - **Whether pulling against a stopped, clamped Nano for up to `0.27 s` (~8 mm)** on a quiet bus back-drives
+     the Nano gear or slips harmlessly without damaging the filament tip.
