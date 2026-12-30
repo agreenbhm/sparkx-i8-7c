@@ -1257,6 +1257,112 @@ class TestI8SevenColorBaseline(unittest.TestCase):
         finally:
             p_late.cleanup()
 
+    def test_fast_push_auto_disables_after_consecutive_failures_and_resets_next_print(self):
+        # Case A: slow sync (E35, L=20 -> 15 mm = 4.5 pulses) passes 4-pulse floor,
+        # so after 2 consecutive late stops, swap 3 stays chute-free using slow sync.
+        opts_ok_slow = {
+            'purge_mode': 'slicer',
+            'purge_mm': 30.0,
+            'fast_push': True,
+            'fast_push_max_failures': 2,
+            'trim_redundant_frames': True,
+            'sync_stop_each_round': False,
+            'sync_count': 1,
+            'sync_e_mm': 35.0,
+            'sync_nano_mm': 36,
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+        }
+        p = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                        extrude_accel=500.0)
+        try:
+            p.bus.straight_stop_delay = 0.6
+            addon, _ = p.build_addon(opts_ok_slow, initial_slot='A')
+            # Swap 1: 1st late stop -> still enabled
+            p.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p.gcode.responses))
+            self.assertFalse(addon._fast_push_disabled_for_print)
+            # Swap 2: 2nd consecutive late stop -> disables with ONE message
+            p.gcode.commands['T5'](FakeGCodeCommand('T5', {}, p.gcode.responses))
+            self.assertTrue(addon._fast_push_disabled_for_print)
+            disable_msgs = [m for m in p.gcode.responses
+                            if 'disabling fast_push for the rest of this print' in m]
+            self.assertEqual(len(disable_msgs), 1)
+            # SEVENC_STATUS reports in-print fast_push summary
+            status_resp = []
+            addon.cmd_STATUS(FakeGCodeCommand('SEVENC_STATUS', {}, status_resp))
+            self.assertTrue(any('DISABLED_FOR_PRINT' in m and 'late_stop=2' in m
+                                for m in status_resp))
+            # Swap 3: uses slow sync on slicer path (no chute X277, no second disable msg)
+            p.gcode.scripts.clear()
+            p.bus.frames.clear()
+            p.gcode.commands['T6'](FakeGCodeCommand('T6', {}, p.gcode.responses))
+            self.assertEqual(addon.lane4_slot, 'D')
+            self.assertFalse(any('X277' in s for s in p.gcode.scripts))
+            self.assertIn('M83\nG1 E15.00 F240\nM400', p.gcode.scripts)
+            self.assertTrue(any(f['label'].startswith('SLOW_FEED_D')
+                                for f in p.bus.frames))
+            disable_msgs2 = [m for m in p.gcode.responses
+                             if 'disabling fast_push for the rest of this print' in m]
+            self.assertEqual(len(disable_msgs2), 1)
+            # Next print resets auto-disable and re-enables fast_push
+            p.print_stats.state = 'complete'
+            p.reactor.advance(5.0)
+            p.reactor.run_due_timers()
+            p.print_stats.state = 'printing'
+            p.bus.straight_stop_delay = 0.25
+            p.gcode.scripts.clear()
+            p.bus.frames.clear()
+            p.gcode.commands['T3'](FakeGCodeCommand('T3', {}, p.gcode.responses))
+            self.assertFalse(addon._fast_push_disabled_for_print)
+            self.assertEqual(addon._fp_print_stats['ok'], 1)
+            self.assertFalse(any(f['label'].startswith('SLOW_FEED')
+                                 for f in p.bus.frames))
+            self.assertFalse(any('X277' in s for s in p.gcode.scripts))
+        finally:
+            p.cleanup()
+
+        # Case B: slow sync (3x13=39 mm, L=20 -> 11 mm = 3.3 pulses < 4) FAILS
+        # the 4-pulse floor -> after 2 no-grip failures, swap 3 MUST use chute path!
+        opts_short_slow = dict(opts_ok_slow, sync_count=3, sync_e_mm=13.0,
+                               sync_nano_mm=14)
+        p2 = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                         extrude_accel=500.0)
+        try:
+            addon2, _ = p2.build_addon(opts_short_slow, initial_slot='A')
+            # Swap 1: grip fails once on fast_push, chute fallback succeeds
+            p2.bus.fail_grab_attempts = 1
+            p2.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p2.gcode.responses))
+            self.assertFalse(addon2._fast_push_disabled_for_print)
+            # Swap 2: grip fails once again -> 2 consecutive failures -> disables!
+            p2.bus.grab_attempts = 0
+            p2.bus.fail_grab_attempts = 1
+            p2.gcode.commands['T5'](FakeGCodeCommand('T5', {}, p2.gcode.responses))
+            self.assertTrue(addon2._fast_push_disabled_for_print)
+            self.assertEqual(addon2._fp_print_stats['no_grip'], 2)
+            # Swap 3: slow sync fails 4-pulse floor -> takes chute path!
+            p2.bus.fail_grab_attempts = 0
+            p2.gcode.scripts.clear()
+            p2.gcode.commands['T6'](FakeGCodeCommand('T6', {}, p2.gcode.responses))
+            self.assertEqual(addon2.lane4_slot, 'D')
+            self.assertTrue(any('X277' in s for s in p2.gcode.scripts))
+            self.assertIn('BOX_NOZZLE_CLEAN\nM400', p2.gcode.scripts)
+        finally:
+            p2.cleanup()
+
+        # Case C: fast_push_max_failures=0 never disables; non-consecutive resets
+        p3 = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                         extrude_accel=500.0)
+        try:
+            p3.bus.straight_stop_delay = 0.6
+            addon3, _ = p3.build_addon(
+                dict(opts_ok_slow, fast_push_max_failures=0), initial_slot='A')
+            for tool in ('T4', 'T5', 'T6'):
+                p3.gcode.commands[tool](FakeGCodeCommand(tool, {}, p3.gcode.responses))
+            self.assertFalse(addon3._fast_push_disabled_for_print)
+            self.assertEqual(addon3._fp_print_stats['late_stop'], 3)
+        finally:
+            p3.cleanup()
+
 
 if __name__ == '__main__':
     unittest.main()

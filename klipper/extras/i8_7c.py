@@ -203,6 +203,15 @@ class I8SevenColor:
         self.fast_push_start_delay = config.getfloat(
             'fast_push_start_delay', 0.25, minval=0., maxval=0.80)
         self._e_start_delay_est = self.fast_push_start_delay
+        # Auto-disable fast_push for the rest of a print after N consecutive
+        # failed pushes (late start, late stop, or no grip); 0 = never.
+        self.fast_push_max_failures = config.getint(
+            'fast_push_max_failures', 2, minval=0, maxval=20)
+        self._fast_push_consec_fails = 0
+        self._fast_push_disabled_for_print = False
+        self._fast_push_filename = None
+        self._fast_push_saw_not_printing = True
+        self._fp_print_stats = self._new_fp_stats()
         # Below the blade (where the cut-off stub starts) default is safe
         # purge_speed; fast_fill_below_blade opts into fast fill in slicer mode.
         self.fast_fill_below_blade = config.getboolean(
@@ -288,6 +297,8 @@ class I8SevenColor:
                                         self.reactor.monotonic() + 5.)
         if self.fast_push:
             self._check_fast_push_runtime()
+            self.reactor.register_timer(self._fast_push_session_timer,
+                                        self.reactor.monotonic() + 3.)
         if self.wrap_tools:
             for tool in ('T3', 'T4', 'T5', 'T6'):
                 self.orig_tools[tool] = self.gcode.register_command(tool, None)
@@ -599,17 +610,121 @@ class I8SevenColor:
                 "fast_push_max_surplus_mm and fast_push_stop_allowance)"
                 % (self.name,))
 
-    def _slicer_push_past_gears(self):
-        if self.fast_push:
+    def _new_fp_stats(self):
+        return {
+            'attempts': 0,
+            'ok': 0,
+            'late_start': 0,
+            'late_stop': 0,
+            'no_grip': 0,
+            'fallback': 0,
+            'ack_times': [],
+            'start_delays': [],
+        }
+
+    def _median(self, vals):
+        s = sorted(vals)
+        n = len(s)
+        if not n:
+            return 0.
+        mid = n // 2
+        return s[mid] if (n % 2 == 1) else 0.5 * (s[mid - 1] + s[mid])
+
+    def _fmt_mmm(self, vals):
+        if not vals:
+            return "n/a"
+        return "%.2f/%.2f/%.2f" % (min(vals), self._median(vals), max(vals))
+
+    def _fast_push_session_timer(self, eventtime):
+        try:
+            st = self.printer.lookup_object('print_stats').get_status(
+                eventtime).get('state')
+            if st not in ('printing', 'paused'):
+                self._fast_push_saw_not_printing = True
+        except Exception:
+            logging.exception("i8_7c: fast_push session timer failed")
+        return eventtime + 3.
+
+    def _maybe_reset_fast_push_for_print(self):
+        ps = self.printer.lookup_object('print_stats').get_status(
+            self.reactor.monotonic())
+        st = ps.get('state')
+        fn = ps.get('filename') or None
+        if st == 'printing':
+            if (self._fast_push_saw_not_printing
+                    or (fn is not None and fn != self._fast_push_filename)):
+                self._fast_push_consec_fails = 0
+                self._fast_push_disabled_for_print = False
+                self._fast_push_filename = fn
+                self._fast_push_saw_not_printing = False
+                self._fp_print_stats = self._new_fp_stats()
+        elif st not in ('printing', 'paused'):
+            self._fast_push_saw_not_printing = True
+
+    def _record_fp_outcome(self, outcome, gcmd, fp=None):
+        """Record an in-print fast_push attempt and disable fast_push for the
+        rest of the print after fast_push_max_failures consecutive failures."""
+        if not self.change_started_printing:
+            return
+        st = self._fp_print_stats
+        st['attempts'] += 1
+        if fp is not None and not fp.get('fallback'):
+            st['ack_times'].append(fp['t_ack'])
+            st['start_delays'].append(fp['start_delay'])
+        if outcome == 'ok':
+            st['ok'] += 1
+            self._fast_push_consec_fails = 0
+            return
+        if outcome in st:
+            st[outcome] += 1
+        if outcome in ('late_start', 'late_stop', 'no_grip'):
+            self._fast_push_consec_fails += 1
+            if (self.fast_push_max_failures > 0
+                    and not self._fast_push_disabled_for_print
+                    and self._fast_push_consec_fails
+                    >= self.fast_push_max_failures):
+                self._fast_push_disabled_for_print = True
+                extra = ""
+                if (self.purge_mode == 'slicer'
+                        and not self._slow_sync_slicer_ok()):
+                    extra = (" (switching to chute path because slow sync "
+                             "cannot meet the 4-pulse slicer grip floor)")
+                msg = (
+                    "i8-7c: %d consecutive fast_push failures (last: %s) -- "
+                    "disabling fast_push for the rest of this print and "
+                    "using slow sync%s"
+                    % (self._fast_push_consec_fails, outcome, extra))
+                logging.warning(msg)
+                if gcmd is not None:
+                    gcmd.respond_info(msg)
+
+    def _slicer_push_past_gears(self, use_fast_push=None):
+        use_fp = self.fast_push if use_fast_push is None else use_fast_push
+        if use_fp:
             plan = self._fast_push_plan(self.fast_push_speed)
             # Reserve 37 mm/s early-contact overshoot so even a fast Nano
             # stays inside the emptied space (30 + L).
             return plan['ext_total_mm'] + plan['overshoot_37_mm']
         return self.sync_count * self.sync_e
 
-    def _slicer_fill_mm(self):
+    def _slicer_fill_mm(self, use_fast_push=None):
         return ((self.blade_to_gears + self.retract_before_cut)
-                - self._slicer_push_past_gears())
+                - self._slicer_push_past_gears(use_fast_push=use_fast_push))
+
+    def _slow_sync_slicer_ok(self):
+        """True if slow sync_load leaves enough room in the emptied space to
+        satisfy the slicer-mode grip-check floor."""
+        push_past_gears = self._slicer_push_past_gears(use_fast_push=False)
+        push_past_blade = max(0., push_past_gears - self.blade_to_gears)
+        if push_past_blade >= self.retract_before_cut:
+            return False
+        fill_mm = self._slicer_fill_mm(use_fast_push=False)
+        if self.min_purge_pulses > 0 and self.purge_pulses_per_mm > 0.:
+            min_expect = max(4.0, float(self.min_purge_pulses * 2),
+                             float(self.min_purge_pulses + 2))
+            if fill_mm * self.purge_pulses_per_mm < min_expect:
+                return False
+        return True
 
     def _validate_slicer_mode(self, config):
         if self.blade_to_nozzle <= 0.:
@@ -1220,6 +1335,10 @@ class I8SevenColor:
         entry_tnn = self._current_tnn()
         self.in_change = True
         self.change_started_printing = self._print_state() == 'printing'
+        self._maybe_reset_fast_push_for_print()
+        use_fast_push = (self.fast_push
+                         and not (self.change_started_printing
+                                  and self._fast_push_disabled_for_print))
         homed = toolhead.get_status(now).get('homed_axes', '')
         if not printing and not all(a in homed for a in 'xyz'):
             self._run("G28")
@@ -1256,17 +1375,24 @@ class I8SevenColor:
                                           % (entry_tnn, LANE4_TNN))
                 if self._odometer() is None:
                     slicer_reasons.append("lane-4 odometer missing")
+                if not use_fast_push and not self._slow_sync_slicer_ok():
+                    slicer_reasons.append(
+                        "fast_push disabled for print and slow sync fails "
+                        "slicer 4-pulse/space check")
                 if not slicer_reasons:
                     use_slicer = True
                     logging.info(
                         "i8_7c: purge_mode=slicer -> chute-free path "
-                        "(direct %s swap %s -> %s)", entry_tnn, old, slot)
+                        "(direct %s swap %s -> %s, fast_push=%s)",
+                        entry_tnn, old, slot, use_fast_push)
                 else:
                     logging.info(
                         "i8_7c: purge_mode=slicer -> chute path (%s)",
                         ", ".join(slicer_reasons))
             if use_slicer:
-                self._lane4_change_slicer(slot, old, go_chute, toolhead, gcmd)
+                self._lane4_change_slicer(
+                    slot, old, go_chute, toolhead, gcmd,
+                    use_fast_push=use_fast_push)
             else:
                 at_or_going_chute = False
                 # Do not skip the chute detour when retract_before_cut is enabled
@@ -1305,7 +1431,7 @@ class I8SevenColor:
                     self.nano_unload(old)
                 self.lane4_slot = None
                 self._save_state()
-                if self.fast_push:
+                if use_fast_push:
                     # Select lane 4 and ensure head is at chute BEFORE feeding.
                     if self.skip_redundant_select and at_or_going_chute:
                         if self.overlap_chute_unload:
@@ -1317,14 +1443,17 @@ class I8SevenColor:
                         self._select_lane4()
                     fp = self._fast_push_load(slot)
                     if fp['fallback']:
+                        self._record_fp_outcome('fallback', gcmd, fp)
                         self._slow_load_and_chute_purge(
                             slot, go_chute, gcmd, move_to_chute=False)
                     elif fp['late_stop']:
+                        outcome = ('late_start' if fp['late_start']
+                                   else 'late_stop')
+                        self._record_fp_outcome(outcome, gcmd, fp)
                         err = GripError(
                             "slot %s: fast_push %s "
                             "(start_offset %.2f s, ack %.2f s, surplus %.1f mm)"
-                            % (slot,
-                               "late start" if fp['late_start'] else "late stop",
+                            % (slot, outcome.replace('_', ' '),
                                fp['start_offset'], fp['t_ack'], fp['surplus_mm']))
                         self._chute_fallback(
                             slot, go_chute, gcmd, err, move_to_chute=False)
@@ -1347,8 +1476,10 @@ class I8SevenColor:
                                       % (slow_to_blade, self.purge_speed))
                         try:
                             self._purge_checked(slot, gcmd)
+                            self._record_fp_outcome('ok', gcmd, fp)
                             self._run("BOX_NOZZLE_CLEAN\nM400")
                         except GripError as e:
+                            self._record_fp_outcome('no_grip', gcmd, fp)
                             self._chute_fallback(
                                 slot, go_chute, gcmd, e, move_to_chute=False)
                 else:
@@ -1405,7 +1536,8 @@ class I8SevenColor:
         self._run("RESTORE_GCODE_STATE NAME=SEVENC_CHANGE")
         gcmd.respond_info("i8-7c: lane 4 now slot %s" % (slot,))
 
-    def _lane4_change_slicer(self, slot, old, go_chute, toolhead, gcmd):
+    def _lane4_change_slicer(self, slot, old, go_chute, toolhead, gcmd,
+                             use_fast_push=False):
         """Warm in-print chute-free swap: park beside the bed at pre_cut_pos
         (X=-7, Y=130), retract out of the melt zone, cut, unload, load and
         push there, fill the remaining emptied length with the extruder alone
@@ -1439,7 +1571,7 @@ class I8SevenColor:
         self.nano_unload(old)
         self.lane4_slot = None
         self._save_state()
-        if self.fast_push:
+        if use_fast_push:
             # Select lane 4 BEFORE feeding (already T1D at entry; skip only if
             # skip_redundant_select is enabled).
             if not (self.skip_redundant_select
@@ -1447,15 +1579,17 @@ class I8SevenColor:
                 self._select_lane4()
             fp = self._fast_push_load(slot)
             if fp['fallback']:
+                self._record_fp_outcome('fallback', gcmd, fp)
                 self._slow_load_and_chute_purge(
                     slot, go_chute, gcmd, move_to_chute=True)
                 return
             if fp['late_stop']:
+                outcome = 'late_start' if fp['late_start'] else 'late_stop'
+                self._record_fp_outcome(outcome, gcmd, fp)
                 err = GripError(
                     "slot %s: fast_push %s "
                     "(start_offset %.2f s, ack %.2f s, surplus %.1f mm)"
-                    % (slot,
-                       "late start" if fp['late_start'] else "late stop",
+                    % (slot, outcome.replace('_', ' '),
                        fp['start_offset'], fp['t_ack'], fp['surplus_mm']))
                 self._chute_fallback(slot, go_chute, gcmd, err)
                 return
@@ -1475,7 +1609,9 @@ class I8SevenColor:
             try:
                 self._slicer_fill_and_check(
                     slot, fill_mm, gcmd, fast_mm=fast_mm)
+                self._record_fp_outcome('ok', gcmd, fp)
             except GripError as e:
+                self._record_fp_outcome('no_grip', gcmd, fp)
                 self._chute_fallback(slot, go_chute, gcmd, e)
             return
         self.nano_load(slot, unclamp=not self.trim_redundant_frames)
@@ -1495,7 +1631,7 @@ class I8SevenColor:
                     logging.exception("i8_7c: unclamp after failed load")
             raise
         self.sync_load(slot)
-        fill_mm = self._slicer_fill_mm()
+        fill_mm = self._slicer_fill_mm(use_fast_push=False)
         try:
             self._slicer_fill_and_check(slot, fill_mm, gcmd)
         except GripError as e:
@@ -1713,12 +1849,27 @@ class I8SevenColor:
 
     def cmd_STATUS(self, gcmd):
         tmap = ' '.join("%s=%s" % (t, s) for t, s in sorted(self.tool_map.items()))
-        gcmd.respond_info(
-            "i8-7c: lane4_slot=%s sensor4=%s nano=%s selector=%s wrapped=%s\n"
-            "  map: %s" % (self.lane4_slot or 'none',
-                           'filament' if self._sensor() else 'empty',
-                           'connected' if self._nano_ok() else 'NOT connected',
-                           self._current_tnn(), bool(self.orig_tools), tmap))
+        lines = [
+            "i8-7c: lane4_slot=%s sensor4=%s nano=%s selector=%s wrapped=%s"
+            % (self.lane4_slot or 'none',
+               'filament' if self._sensor() else 'empty',
+               'connected' if self._nano_ok() else 'NOT connected',
+               self._current_tnn(), bool(self.orig_tools)),
+            "  map: %s" % (tmap,),
+        ]
+        st = self._fp_print_stats
+        if self.fast_push or st['attempts']:
+            state_tag = ("DISABLED_FOR_PRINT"
+                         if self._fast_push_disabled_for_print else "active")
+            lines.append(
+                "  fast_push (in-print): %s attempts=%d ok=%d late_start=%d "
+                "late_stop=%d no_grip=%d fallback=%d ack(min/med/max)=%ss "
+                "start_delay(min/med/max)=%ss"
+                % (state_tag, st['attempts'], st['ok'], st['late_start'],
+                   st['late_stop'], st['no_grip'], st['fallback'],
+                   self._fmt_mmm(st['ack_times']),
+                   self._fmt_mmm(st['start_delays'])))
+        gcmd.respond_info("\n".join(lines))
         if self.color_map:
             gcmd.respond_info(self._color_map_text(self.reactor.monotonic()))
 
