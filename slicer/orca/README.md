@@ -56,7 +56,9 @@ swaps and adds their time (90 s each by default) to the estimate.
    ```
    "C:\Path\To\python.exe" "C:\Path\To\i8_postprocess.py";
    ```
-   (macOS/Linux: `/usr/bin/python3 /path/to/i8_postprocess.py;`). Add `--swap-seconds 100` to change the swap time.
+   (macOS/Linux: `/usr/bin/python3 /path/to/i8_postprocess.py;`). Add `--swap-seconds 100` to change the swap time,
+   or `--analyze-lanes` to report which three filaments would minimize Nano swaps on lanes 1–3 (advice only; reassign
+   in Orca and slice again) and how many cross-layer Nano swaps came from layer tool ordering.
 4. Re-slice. The G-code now has a line `; i8_postprocess: …`, plus `; i8-7c: N Nano slot swaps …` for 7-color files.
 
 ## Known upload issue
