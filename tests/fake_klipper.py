@@ -181,11 +181,24 @@ class FakeExtruder:
         }
 
 
+class FakeMCU:
+    def __init__(self, reactor, pt_offset=10.0):
+        self.reactor = reactor
+        self.pt_offset = float(pt_offset)
+
+    def estimated_print_time(self, eventtime):
+        return float(eventtime) + self.pt_offset
+
+
 class FakeToolhead:
-    def __init__(self, reactor, pos=None, homed='xyz'):
+    def __init__(self, reactor, pos=None, homed='xyz', mcu=None,
+                 buffer_time_start=0.0, extrude_accel=None):
         self.reactor = reactor
         self.pos = list(pos if pos is not None else [130.0, 130.0, 5.0, 0.0])
         self.homed_axes = homed
+        self.mcu = mcu
+        self.buffer_time_start = float(buffer_time_start)
+        self.extrude_accel = extrude_accel
         self.pending_move_end = reactor.monotonic()
 
     def get_position(self):
@@ -197,9 +210,19 @@ class FakeToolhead:
             'position': list(self.pos),
         }
 
-    def queue_move(self, dt):
+    def queue_move(self, dt, is_extrude_only=False):
         now = self.reactor.monotonic()
-        self.pending_move_end = max(now, self.pending_move_end) + dt
+        if self.pending_move_end <= now:
+            start = now + (self.buffer_time_start if is_extrude_only else 0.0)
+        else:
+            start = self.pending_move_end
+        self.pending_move_end = start + dt
+
+    def get_last_move_time(self):
+        end = max(self.reactor.monotonic(), self.pending_move_end)
+        if self.mcu is not None:
+            return self.mcu.estimated_print_time(end)
+        return end
 
     def wait_moves(self):
         if self.pending_move_end > self.reactor.monotonic():
@@ -377,8 +400,11 @@ class FakeNanoBus:
         self._preload_polls_left = 0
         self.err6_on_sync = False
         self.straight_feed_reject = False
+        self.straight_no_sensor = False
         self.fast_retract_reject = False
         self.straight_stop_delay = 0.25
+        self.raise_on_straight_stop = False
+        self.raise_on_unclamp = False
         self.extra_clear_mm = 0.0
         self.pause_after_frame_idx = None
         self.pause_on_phase = None  # e.g. 'unload', 'load', 'sync', 'sync_round_2', 'post_load_select'
@@ -422,13 +448,20 @@ class FakeNanoBus:
         if now > move_start:
             moved = (now - move_start) * self.straight_rate
             prev_pos = self.tip_pos[slot]
-            self.tip_pos[slot] += moved
-            self.wheel_mm[slot] += moved
+            if not self.straight_no_sensor:
+                self.tip_pos[slot] += moved
+                self.wheel_mm[slot] += moved
             # Nano pushing filament past the lane-4 odometer also turns it
             if self.tip_pos[slot] > 0.0:
                 odo_mm = self.tip_pos[slot] - max(0.0, prev_pos)
                 if odo_mm > 0.0:
                     self.odometer.add_mm(odo_mm)
+                if (self.pause_on_phase == 'fast_push_after_hit'
+                        and prev_pos <= 0.0):
+                    self.print_stats.state = 'paused'
+                elif (self.pause_on_phase == 'fast_push_coupled'
+                        and self.tip_pos[slot] >= 35.0):
+                    self.print_stats.state = 'paused'
             self._update_sensor()
 
     def _slot_from_chn(self, chn_byte):
@@ -497,15 +530,24 @@ class FakeNanoBus:
                     self.print_stats.state = 'paused'
                 return 0x00
             if stage == 0x02:  # straight feed stop
+                if self.raise_on_straight_stop:
+                    self.raise_on_straight_stop = False
+                    raise RuntimeError("injected straight stop bus error")
                 self.reactor.advance(self.straight_stop_delay)  # recon.md: 0.03 s quiet bus
                 self.straight_active = None
                 self._record_frame('STRAIGHT_STOP_%s' % slot,
                                    0x10, data, 0x00, t0)
+                if self.pause_on_phase == 'fast_push_stop':
+                    self.print_stats.state = 'paused'
                 return 0x00
         if cmd_b == 0x11:  # CMD_RETRUDE_PROCESS
             slot = self._slot_from_chn(data[0])
             arg = data[1] if len(data) > 1 else 0
             if arg == 0x02:  # unclamp / stop
+                if (self.raise_on_unclamp is True
+                        or self.raise_on_unclamp == slot):
+                    self.raise_on_unclamp = False
+                    raise RuntimeError("injected unclamp bus error")
                 self.straight_active = None
                 self.clamped_slot = None
                 self._attempt_counted = False
@@ -706,9 +748,18 @@ class FakeGCode:
                 de = params['E'] if (self.relative_pos or self.relative_e) else params['E'] - th.pos[3]
                 th.pos[3] += de
             dist_xyz = math.sqrt(dx * dx + dy * dy + dz * dz)
+            is_e_only = (dist_xyz == 0.0 and abs(de) > 0.0)
             dist = max(dist_xyz, abs(de))
-            dt = (dist / speed) + (0.15 if dist_xyz > 1.0 else 0.0) if speed > 0 else 0.0
-            th.queue_move(dt)
+            if is_e_only and th.extrude_accel is not None and speed > 0:
+                accel = float(th.extrude_accel)
+                ramp = (speed * speed) / accel
+                if dist >= ramp:
+                    dt = dist / speed + speed / accel
+                else:
+                    dt = 2.0 * math.sqrt(dist / accel)
+            else:
+                dt = (dist / speed) + (0.15 if dist_xyz > 1.0 else 0.0) if speed > 0 else 0.0
+            th.queue_move(dt, is_extrude_only=is_e_only)
             if de < 0 and qr.current_tnn == 'T1D':
                 # Retract active lane-4 filament
                 for s, pos in bus.tip_pos.items():
@@ -838,13 +889,17 @@ class FakeConfig:
 
 class FakePrinter:
     def __init__(self, bus_kwargs=None, start_temp=220.0, print_state='printing',
-                 initial_tnn='T1A'):
+                 initial_tnn='T1A', buffer_time_start=0.0, extrude_accel=None):
         self.tmpdir = tempfile.mkdtemp(prefix='i8_7c_test_')
         self.reactor = FakeReactor()
+        self.mcu = FakeMCU(self.reactor)
         self.sensor = FakeSensor(detected=True)
         self.odometer = FakeOdometer()
         self.extruder = FakeExtruder(temperature=start_temp, target=start_temp)
-        self.toolhead = FakeToolhead(self.reactor)
+        self.toolhead = FakeToolhead(
+            self.reactor, mcu=self.mcu,
+            buffer_time_start=buffer_time_start,
+            extrude_accel=extrude_accel)
         self.print_stats = FakePrintStats(state=print_state)
         self.quad_rack = FakeQuadRack(current_tnn=initial_tnn)
         self.configfile = FakeConfigFile()
@@ -859,6 +914,7 @@ class FakePrinter:
         self._events = {}
         self._objects = {
             'gcode': self.gcode,
+            'mcu': self.mcu,
             'toolhead': self.toolhead,
             'extruder': self.extruder,
             'print_stats': self.print_stats,

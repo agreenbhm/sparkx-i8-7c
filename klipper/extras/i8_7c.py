@@ -16,6 +16,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import json
 import logging
+import math
 import os
 import re
 
@@ -167,6 +168,46 @@ class I8SevenColor:
                     % (self.name, self.retract_before_cut, max_retract))
         self.blade_to_gears = config.getfloat(
             'blade_to_gears_mm', 30., minval=10., maxval=80.)
+        # fast_push: select lane 4 before straight feed, start extruder early
+        # so it is turning before the tip hits the gears, stop Nano early when
+        # extruder < fast_rate, absorb stop-ack latency inside pre-blade room.
+        self.fast_push = config.getboolean('fast_push', False)
+        fps_cfg = config.getfloat('fast_push_speed', None,
+                                  minval=5., maxval=40.)
+        if fps_cfg is not None and fps_cfg > self.fast_rate:
+            raise config.error(
+                "%s: fast_push_speed (%.1f mm/s) must be <= fast_rate "
+                "(%.1f mm/s) so the extruder does not outrun the clamped Nano"
+                % (self.name, fps_cfg, self.fast_rate))
+        self.fast_push_speed = (min(30., self.fast_rate)
+                                if fps_cfg is None else fps_cfg)
+        self.fast_push_mm = config.getfloat(
+            'fast_push_mm', 12., minval=2., maxval=25.)
+        self.fast_push_lead_mm = config.getfloat(
+            'fast_push_lead_mm', 10., minval=0., maxval=20.)
+        self.fast_push_stop_allowance = config.getfloat(
+            'fast_push_stop_allowance', 0.30, minval=0., maxval=0.80)
+        self.fast_push_max_surplus = config.getfloat(
+            'fast_push_max_surplus_mm', 8., minval=0., maxval=20.)
+        self.fast_push_max_stop_latency = config.getfloat(
+            'fast_push_max_stop_latency', 0.50, minval=0.05, maxval=1.50)
+        self.fast_push_approach_mm = config.getfloat(
+            'fast_push_approach_mm', 5., minval=2., maxval=20.)
+        # Creality comment puts real straight-feed speed up to 37 mm/s; used
+        # to bound early-contact overshoot and report worst-case surplus.
+        self.fast_push_max_nano_rate = config.getfloat(
+            'fast_push_max_nano_rate', 37., minval=10., maxval=60.)
+        # Initial estimate for lookahead/BUFFER_TIME_START delay (0.25 s in
+        # mainline Klipper; Creality's fork is inferred). Measured at runtime
+        # via toolhead.get_last_move_time() and mcu.estimated_print_time().
+        self.fast_push_start_delay = config.getfloat(
+            'fast_push_start_delay', 0.25, minval=0., maxval=0.80)
+        self._e_start_delay_est = self.fast_push_start_delay
+        # Below the blade (where the cut-off stub starts) default is safe
+        # purge_speed; fast_fill_below_blade opts into fast fill in slicer mode.
+        self.fast_fill_below_blade = config.getboolean(
+            'fast_fill_below_blade', False)
+        self._config_error = config.error
         self.purge_mode = config.get('purge_mode', 'chute').strip().lower()
         if self.purge_mode not in ('chute', 'slicer'):
             raise config.error(
@@ -183,6 +224,8 @@ class I8SevenColor:
         self.chute_y = config.getfloat('chute_y', None)
         self.pre_cut_x = config.getfloat('pre_cut_x', None)
         self.pre_cut_y = config.getfloat('pre_cut_y', None)
+        if self.fast_push:
+            self._validate_fast_push(config)
         if self.purge_mode == 'slicer':
             self._validate_slicer_mode(config)
         cfg_dir = os.path.dirname(self.printer.get_start_args()['config_file'])
@@ -243,6 +286,8 @@ class I8SevenColor:
         if not self.preload_per_swap:
             self.reactor.register_timer(self._preload_restore_timer,
                                         self.reactor.monotonic() + 5.)
+        if self.fast_push:
+            self._check_fast_push_runtime()
         if self.wrap_tools:
             for tool in ('T3', 'T4', 'T5', 'T6'):
                 self.orig_tools[tool] = self.gcode.register_command(tool, None)
@@ -478,7 +523,88 @@ class I8SevenColor:
             retry_cnt=1, data=gChn_map[slot] + b'\x02')
         return self.mgr.resp_handle(resp)
 
+    def _fast_push_plan(self, v_ext=None):
+        """Compute fast_push timing, pre-blade room, surplus and 37 mm/s
+        early-contact overshoot for extruder speed v_ext (mm/s)."""
+        v_ext = self.fast_push_speed if v_ext is None else float(v_ext)
+        v_nano = self.fast_rate
+        v_max = max(v_nano, self.fast_push_max_nano_rate)
+        d_gears = float(self.load_past_sensor)
+        d_fast_room = max(0., self.blade_to_gears - self.fast_push_approach_mm)
+        t_contact = d_gears / v_nano
+        lead_mm = min(self.fast_push_lead_mm, d_gears)
+        t_start_e = max(0., (d_gears - lead_mm) / v_nano)
+        t_lead = t_contact - t_start_e
+        e_lead = v_ext * t_lead
+        t_allow = min(self.fast_push_stop_allowance,
+                      d_fast_room / v_ext if v_ext > 0. else 0.)
+        if v_ext < v_nano:
+            dv = v_nano - v_ext
+            t_allow = min(t_allow, self.fast_push_max_surplus / dv)
+            surplus_left = max(0., self.fast_push_max_surplus - dv * t_allow)
+            t_push_surplus = surplus_left / dv
+        else:
+            t_push_surplus = float('inf')
+        t_push_room = max(0., (d_fast_room / v_ext) - t_allow)
+        t_push_nano = d_fast_room / v_nano
+        t_push = max(0., min(self.fast_push_mm / v_ext, t_push_room,
+                             t_push_nano, t_push_surplus))
+        e_coupled = v_ext * t_push
+        e_allow = v_ext * t_allow
+        e_total = e_lead + e_coupled + e_allow
+        dt_early = max(0., d_gears / v_nano - d_gears / v_max)
+        t_contact_max = d_gears / v_max
+        e_active_early = max(0., t_contact - max(t_start_e, t_contact_max))
+        overshoot_37 = v_ext * e_active_early
+        return {
+            'v_ext': v_ext,
+            'v_nano': v_nano,
+            'v_max': v_max,
+            'd_fast_room': d_fast_room,
+            't_contact': t_contact,
+            't_start_e': t_start_e,
+            't_lead': t_lead,
+            't_push': t_push,
+            't_allow': t_allow,
+            'e_lead': e_lead,
+            'e_coupled': e_coupled,
+            'e_allow': e_allow,
+            'e_total': e_total,
+            'ext_total_mm': e_coupled + e_allow,
+            'dt_early': dt_early,
+            'overshoot_37_mm': overshoot_37,
+        }
+
+    def _validate_fast_push(self, config):
+        if not self.fast_moves:
+            raise config.error(
+                "%s: fast_push requires fast_moves: True" % (self.name,))
+        d_fast_room = self.blade_to_gears - self.fast_push_approach_mm
+        if d_fast_room <= 0.:
+            raise config.error(
+                "%s: fast_push_approach_mm (%.1f) must be < blade_to_gears_mm "
+                "(%.1f)" % (self.name, self.fast_push_approach_mm,
+                            self.blade_to_gears))
+        allow_mm = self.fast_push_speed * self.fast_push_stop_allowance
+        if allow_mm >= d_fast_room:
+            raise config.error(
+                "%s: fast_push_speed * fast_push_stop_allowance (%.1f mm) "
+                "must be < pre-blade fast room (%.1f mm = blade_to_gears_mm "
+                "- fast_push_approach_mm)"
+                % (self.name, allow_mm, d_fast_room))
+        plan = self._fast_push_plan(self.fast_push_speed)
+        if plan['ext_total_mm'] <= 0.:
+            raise config.error(
+                "%s: fast_push leaves no coupled push travel (check "
+                "fast_push_max_surplus_mm and fast_push_stop_allowance)"
+                % (self.name,))
+
     def _slicer_push_past_gears(self):
+        if self.fast_push:
+            plan = self._fast_push_plan(self.fast_push_speed)
+            # Reserve 37 mm/s early-contact overshoot so even a fast Nano
+            # stays inside the emptied space (30 + L).
+            return plan['ext_total_mm'] + plan['overshoot_37_mm']
         return self.sync_count * self.sync_e
 
     def _slicer_fill_mm(self):
@@ -805,6 +931,238 @@ class I8SevenColor:
         logging.info("i8_7c: load %s fed=%d (+%d)", slot, fed, extra)
         return fed
 
+    def _pause_abortable(self, duration, step=0.05):
+        """Pause for duration seconds in short slices, aborting promptly on
+        a print pause/cancel."""
+        if duration <= 0.:
+            return
+        end = self.reactor.monotonic() + duration
+        while True:
+            self._check_abort()
+            rem = end - self.reactor.monotonic()
+            if rem <= 0.:
+                return
+            self.reactor.pause(self.reactor.monotonic() + min(step, rem))
+
+    def _check_fast_push_runtime(self):
+        """Verify toolhead/mcu timing APIs needed to measure actual extruder
+        move start time; fail at ready/bench entry rather than mid-swap."""
+        th = self.printer.lookup_object('toolhead', None)
+        mcu = self.printer.lookup_object('mcu', None)
+        if (th is None or not callable(getattr(th, 'get_last_move_time', None))
+                or mcu is None
+                or not callable(getattr(mcu, 'estimated_print_time', None))):
+            raise self._config_error(
+                "%s: fast_push requires toolhead.get_last_move_time() and "
+                "mcu.estimated_print_time(), which are unavailable on this "
+                "Klipper build" % (self.name,))
+        return th, mcu
+
+    def _extruder_accel(self):
+        """Extruder-only acceleration limit (mm/s^2) from [extruder] config,
+        falling back to Klipper's nozzle/filament ratio or 500 mm/s^2."""
+        settings = self.printer.lookup_object('configfile').get_status(
+            self.reactor.monotonic()).get('settings', {})
+        ext = settings.get('extruder', {})
+        if ext.get('max_extrude_only_accel') is not None:
+            return float(ext['max_extrude_only_accel'])
+        printer_cfg = settings.get('printer', {})
+        if printer_cfg.get('max_accel') is not None:
+            max_accel = float(printer_cfg['max_accel'])
+            nozzle_d = float(ext.get('nozzle_diameter', 0.4))
+            fil_d = float(ext.get('filament_diameter', 1.75))
+            fil_area = math.pi * (fil_d * 0.5) ** 2
+            ratio = (4.0 * nozzle_d * nozzle_d) / fil_area
+            return max_accel * ratio
+        return 500.
+
+    def _extrude_move_duration(self, mm, speed):
+        """Trapezoidal/triangular duration (s) of an extruder-only move."""
+        mm = max(0., float(mm))
+        speed = float(speed)
+        if mm <= 0. or speed <= 0.:
+            return 0.
+        accel = self._extruder_accel()
+        if accel <= 0.:
+            return mm / speed
+        ramp_mm = (speed * speed) / accel
+        if mm >= ramp_mm:
+            return mm / speed + speed / accel
+        return 2.0 * math.sqrt(mm / accel)
+
+    def _fast_push_load(self, slot, speed=None):
+        """Straight-feed load with lane 4 already selected and the extruder
+        queued early so motion actually starts before gear contact.
+
+        Measures real lookahead/buffer start delay via toolhead.get_last_move_time()
+        and mcu.estimated_print_time(), times the Nano stop from the actual
+        extruder schedule, measures real 0x10/02 send-to-ack latency, and
+        marks late starts or late/high-surplus stops as failed pushes.
+
+        Records lane4_slot immediately when the sensor triggers. Never sends
+        IDLE before 0x10/02. Always stops and unclamps the Nano without hiding
+        any original exception.
+        """
+        if self._sensor():
+            raise ChangeError("lane-4 sensor already detects filament")
+        toolhead, mcu = self._check_fast_push_runtime()
+        plan = self._fast_push_plan(speed)
+        v_ext = plan['v_ext']
+        move_dur = self._extrude_move_duration(plan['e_total'], v_ext)
+        t0 = self.reactor.monotonic()
+        if not self.trim_redundant_frames:
+            self._set_idle()
+        r = self._feed_straight(slot)
+        if r != RES_OK:
+            logging.warning("i8_7c: fast_push straight feed %s -> %s, "
+                            "slow fallback", slot, self._res(r))
+            return {'fallback': True, 'reason': 'straight_feed_%s' % self._res(r)}
+        start = self.reactor.monotonic()
+        hit = False
+        t_hit = 0.
+        t_ack = 0.
+        stop_exc = False
+        orig_exc = None
+        t_push_eff = plan['t_push']
+        t_allow_eff = plan['t_allow']
+        start_delay = 0.
+        start_offset = 0.
+        ext_after_contact_mm = plan['ext_total_mm']
+        late_start = False
+        try:
+            while self.reactor.monotonic() - start < self.fast_load_timeout:
+                if self._sensor():
+                    hit = True
+                    t_hit = self.reactor.monotonic()
+                    # New filament is physically past filament_sensor_4 now:
+                    # persist state immediately so an abort/pause names
+                    # SEVENC_ENGAGE SLOT=<slot> and never fails with unknown slot.
+                    self.lane4_slot = slot
+                    self._save_state()
+                    break
+                self._check_abort()
+                self.reactor.pause(self.reactor.monotonic() + 0.05)
+            if hit:
+                t_contact_abs = t_hit + plan['t_contact']
+                t_queue_wait = max(0., plan['t_start_e'] - self._e_start_delay_est)
+                self._pause_abortable(t_queue_wait)
+                t_queued = self.reactor.monotonic()
+                # One continuous extruder move covering lead-in + coupled push
+                # + stop-latency allowance (no M400 so it runs while the Nano
+                # feeds and while 0x10/02 is in flight).
+                self._run("M83\nG1 E%.2f F%.0f"
+                          % (plan['e_total'], v_ext * 60.))
+                # Flush lookahead and derive real reactor start/end schedule.
+                end_pt = toolhead.get_last_move_time()
+                now = self.reactor.monotonic()
+                now_pt = mcu.estimated_print_time(now)
+                t_end_real = now + (end_pt - now_pt)
+                t_start_real = t_end_real - move_dur
+                start_delay = max(0., t_start_real - t_queued)
+                self._e_start_delay_est = start_delay
+                # Negative = started before nominal contact; >= 0 = late.
+                start_offset = t_start_real - t_contact_abs
+                ext_after_contact = max(0., t_end_real - t_contact_abs)
+                # Actual mm extruded after nominal contact (bounded by e_total).
+                ext_before_contact = v_ext * max(0., t_contact_abs - t_start_real)
+                ext_after_contact_mm = max(0., plan['e_total'] - ext_before_contact)
+                if (start_offset >= 0.
+                        or ext_after_contact_mm > plan['d_fast_room'] + 0.05):
+                    # Extruder started at/after nominal contact OR its delayed
+                    # schedule would push past the pre-blade fast room: stop
+                    # the Nano immediately and mark as failed push.
+                    late_start = True
+                    t_push_eff = 0.
+                    t_allow_eff = min(plan['t_allow'], ext_after_contact)
+                else:
+                    t_allow_eff = min(plan['t_allow'], ext_after_contact)
+                    t_push_eff = min(
+                        plan['t_push'],
+                        max(0., ext_after_contact - t_allow_eff))
+                    rem_to_stop = (t_contact_abs + t_push_eff
+                                   - self.reactor.monotonic())
+                    self._pause_abortable(rem_to_stop)
+        except BaseException as exc:
+            orig_exc = exc
+            raise
+        finally:
+            t_stop0 = self.reactor.monotonic()
+            stopped_ok = False
+            try:
+                rs = self._stop_straight(slot)
+                t_ack = self.reactor.monotonic() - t_stop0
+                if rs == RES_OK:
+                    stopped_ok = True
+                else:
+                    logging.warning("i8_7c: fast_push straight stop %s, "
+                                    "fallback stop", self._res(rs))
+            except Exception:
+                stop_exc = True
+                t_ack = self.reactor.monotonic() - t_stop0
+                logging.exception("i8_7c: fast_push straight stop raised")
+            try:
+                if stopped_ok:
+                    self._unclamp(slot)
+                else:
+                    self._stop(slot)
+                    t_ack = self.reactor.monotonic() - t_stop0
+            except Exception as exc:
+                logging.exception("i8_7c: fast_push unclamp/stop raised")
+                if orig_exc is None:
+                    raise ChangeError(
+                        "slot %s: failed to release Nano after fast_push: %s"
+                        % (slot, exc))
+        if not hit:
+            logging.warning("i8_7c: fast_push %s: no sensor after %.1f s, "
+                            "slow fallback", slot,
+                            self.reactor.monotonic() - start)
+            return {'fallback': True, 'reason': 'sensor_timeout'}
+        # Wait for the queued extruder allowance move to finish before any
+        # odometer baseline read.
+        self._run("M400")
+        self._check_abort()
+        v_nano = plan['v_nano']
+        v_max = plan['v_max']
+        if start_offset >= 0.:
+            nano_mm = v_nano * (start_offset + t_ack)
+            ext_mm = v_ext * min(t_ack, t_allow_eff)
+        else:
+            nano_mm = v_nano * (t_push_eff + t_ack)
+            ext_mm = v_ext * (t_push_eff + min(t_ack, t_allow_eff))
+        surplus_mm = max(0., nano_mm - ext_mm)
+        nano_worst_mm = v_max * (plan['dt_early'] + max(0., start_offset)
+                                 + t_push_eff + t_ack)
+        ext_worst_mm = plan['overshoot_37_mm'] + ext_mm
+        worst_surplus_mm = max(0., nano_worst_mm - ext_worst_mm)
+        late_stop = (stop_exc
+                     or late_start
+                     or t_ack > self.fast_push_max_stop_latency + 1e-6
+                     or surplus_mm > self.fast_push_max_surplus + 1e-6)
+        logging.info(
+            "i8_7c: fast_push %s speed=%.1fmm/s start_delay=%.3fs "
+            "start_offset=%.3fs stop_ack=%.3fs nano=%.1fmm ext=%.1fmm "
+            "surplus=%.1fmm worst37_surplus=%.1fmm late_start=%s "
+            "late_stop=%s total=%.1fs",
+            slot, v_ext, start_delay, start_offset, t_ack, nano_mm, ext_mm,
+            surplus_mm, worst_surplus_mm, late_start, late_stop,
+            self.reactor.monotonic() - t0)
+        return {
+            'fallback': False,
+            'late_start': late_start,
+            'late_stop': late_stop,
+            'start_delay': start_delay,
+            'start_offset': start_offset,
+            't_ack': t_ack,
+            't_push': t_push_eff,
+            't_allow': t_allow_eff,
+            'ext_mm': ext_mm,
+            'ext_total_mm': ext_after_contact_mm,
+            'nano_mm': nano_mm,
+            'surplus_mm': surplus_mm,
+            'worst_surplus_mm': worst_surplus_mm,
+            'overshoot_37_mm': plan['overshoot_37_mm'],
+        }
+
     def sync_load(self, slot):
         """Extruder and Nano push together (Creality sync pattern)."""
         res = []
@@ -947,15 +1305,8 @@ class I8SevenColor:
                     self.nano_unload(old)
                 self.lane4_slot = None
                 self._save_state()
-                # 3. new slot up to the lane drive
-                self.nano_load(slot, unclamp=not self.trim_redundant_frames)
-                clamped_before_sync = self.trim_redundant_frames
-                try:
-                    # the new slot is in lane 4 now, gripped or not: record it so a
-                    # failed grab only needs SEVENC_ENGAGE, not SEVENC_SET_SLOT
-                    self.lane4_slot = slot
-                    self._save_state()
-                    # 4. select lane 4 and pull it in with the Nano pushing
+                if self.fast_push:
+                    # Select lane 4 and ensure head is at chute BEFORE feeding.
                     if self.skip_redundant_select and at_or_going_chute:
                         if self.overlap_chute_unload:
                             self._run("M400")
@@ -964,17 +1315,73 @@ class I8SevenColor:
                     if not (self.skip_redundant_select
                             and self._current_tnn() == LANE4_TNN):
                         self._select_lane4()
-                    clamped_before_sync = False
-                except Exception:
-                    if clamped_before_sync:
+                    fp = self._fast_push_load(slot)
+                    if fp['fallback']:
+                        self._slow_load_and_chute_purge(
+                            slot, go_chute, gcmd, move_to_chute=False)
+                    elif fp['late_stop']:
+                        err = GripError(
+                            "slot %s: fast_push %s "
+                            "(start_offset %.2f s, ack %.2f s, surplus %.1f mm)"
+                            % (slot,
+                               "late start" if fp['late_start'] else "late stop",
+                               fp['start_offset'], fp['t_ack'], fp['surplus_mm']))
+                        self._chute_fallback(
+                            slot, go_chute, gcmd, err, move_to_chute=False)
+                    else:
+                        # On the chute path (incl. after another lane where
+                        # L is treated as 0), fast motion stops strictly
+                        # before the blade; normal purge_speed from there.
+                        d_fast_room = (self.blade_to_gears
+                                       - self.fast_push_approach_mm)
+                        fast_rem = max(0., d_fast_room - fp['ext_total_mm'])
+                        slow_to_blade = max(
+                            0., self.blade_to_gears - fp['ext_total_mm']
+                            - fast_rem)
+                        if fast_rem > 0.:
+                            self._run("M83\nG1 E%.2f F%.0f\nM400"
+                                      % (fast_rem,
+                                         self.fast_push_speed * 60.))
+                        if slow_to_blade > 0.:
+                            self._run("M83\nG1 E%.2f F%.0f\nM400"
+                                      % (slow_to_blade, self.purge_speed))
                         try:
-                            self._unclamp(slot)
-                        except Exception:
-                            logging.exception("i8_7c: unclamp after failed load")
-                    raise
-                # 5. purge + wipe at the chute (the purge checks the grab)
-                self._grab_and_purge(slot, gcmd)
-                self._run("BOX_NOZZLE_CLEAN\nM400")
+                            self._purge_checked(slot, gcmd)
+                            self._run("BOX_NOZZLE_CLEAN\nM400")
+                        except GripError as e:
+                            self._chute_fallback(
+                                slot, go_chute, gcmd, e, move_to_chute=False)
+                else:
+                    # 3. new slot up to the lane drive
+                    self.nano_load(slot, unclamp=not self.trim_redundant_frames)
+                    clamped_before_sync = self.trim_redundant_frames
+                    try:
+                        # the new slot is in lane 4 now, gripped or not: record
+                        # it so a failed grab only needs SEVENC_ENGAGE, not
+                        # SEVENC_SET_SLOT
+                        self.lane4_slot = slot
+                        self._save_state()
+                        # 4. select lane 4 and pull it in with the Nano pushing
+                        if self.skip_redundant_select and at_or_going_chute:
+                            if self.overlap_chute_unload:
+                                self._run("M400")
+                        else:
+                            self._run(go_chute)
+                        if not (self.skip_redundant_select
+                                and self._current_tnn() == LANE4_TNN):
+                            self._select_lane4()
+                        clamped_before_sync = False
+                    except Exception:
+                        if clamped_before_sync:
+                            try:
+                                self._unclamp(slot)
+                            except Exception:
+                                logging.exception(
+                                    "i8_7c: unclamp after failed load")
+                        raise
+                    # 5. purge + wipe at the chute (the purge checks the grab)
+                    self._grab_and_purge(slot, gcmd)
+                    self._run("BOX_NOZZLE_CLEAN\nM400")
         except Exception:
             failed = True
             try:
@@ -1032,6 +1439,45 @@ class I8SevenColor:
         self.nano_unload(old)
         self.lane4_slot = None
         self._save_state()
+        if self.fast_push:
+            # Select lane 4 BEFORE feeding (already T1D at entry; skip only if
+            # skip_redundant_select is enabled).
+            if not (self.skip_redundant_select
+                    and self._current_tnn() == LANE4_TNN):
+                self._select_lane4()
+            fp = self._fast_push_load(slot)
+            if fp['fallback']:
+                self._slow_load_and_chute_purge(
+                    slot, go_chute, gcmd, move_to_chute=True)
+                return
+            if fp['late_stop']:
+                err = GripError(
+                    "slot %s: fast_push %s "
+                    "(start_offset %.2f s, ack %.2f s, surplus %.1f mm)"
+                    % (slot,
+                       "late start" if fp['late_start'] else "late stop",
+                       fp['start_offset'], fp['t_ack'], fp['surplus_mm']))
+                self._chute_fallback(slot, go_chute, gcmd, err)
+                return
+            fill_mm = max(
+                0., (self.blade_to_gears + self.retract_before_cut)
+                - fp['ext_total_mm'] - fp['overshoot_37_mm'])
+            d_fast_room = self.blade_to_gears - self.fast_push_approach_mm
+            above_blade_fast = min(
+                fill_mm, max(0., d_fast_room - fp['ext_total_mm']))
+            if self.fast_fill_below_blade:
+                fast_mm = max(above_blade_fast,
+                              max(0., fill_mm - self.fast_push_approach_mm))
+            else:
+                # Default: normal purge_speed below the blade (stub starts
+                # right at the blade).
+                fast_mm = above_blade_fast
+            try:
+                self._slicer_fill_and_check(
+                    slot, fill_mm, gcmd, fast_mm=fast_mm)
+            except GripError as e:
+                self._chute_fallback(slot, go_chute, gcmd, e)
+            return
         self.nano_load(slot, unclamp=not self.trim_redundant_frames)
         clamped_before_sync = self.trim_redundant_frames
         try:
@@ -1055,16 +1501,24 @@ class I8SevenColor:
         except GripError as e:
             self._chute_fallback(slot, go_chute, gcmd, e)
 
-    def _slicer_fill_and_check(self, slot, fill_mm, gcmd):
+    def _slicer_fill_and_check(self, slot, fill_mm, gcmd, fast_mm=0.):
         """Fill the remaining emptied length with the extruder alone (Nano
-        already stopped and unclamped) and verify grip on the odometer."""
+        already stopped and unclamped) and verify grip on the odometer.
+        Any fast_mm runs at fast_push_speed; the remainder (below the blade by
+        default) runs at purge_speed."""
         self._check_abort()
         odo = self._odometer()
         p0 = odo.get_pulse_count() if odo is not None else None
-        if fill_mm > 0.:
+        fast_mm = max(0., min(fill_mm, fast_mm))
+        slow_mm = max(0., fill_mm - fast_mm)
+        if fast_mm > 0.:
             self._run("M83\nG1 E%.2f F%.0f\nM400"
-                      % (fill_mm, self.purge_speed))
-        self._check_abort()
+                      % (fast_mm, self.fast_push_speed * 60.))
+            self._check_abort()
+        if slow_mm > 0.:
+            self._run("M83\nG1 E%.2f F%.0f\nM400"
+                      % (slow_mm, self.purge_speed))
+            self._check_abort()
         if p0 is None:
             return
         self.reactor.pause(self.reactor.monotonic() + 0.8)  # counter lag
@@ -1084,14 +1538,30 @@ class I8SevenColor:
                 "check its spool turns freely and the nozzle is not clogging"
                 % (slot, delta, expect))
 
-    def _chute_fallback(self, slot, go_chute, gcmd, err):
-        """Fallback once to slow sync + checked purge + wipe at the chute."""
+    def _slow_load_and_chute_purge(self, slot, go_chute, gcmd,
+                                   move_to_chute=True):
+        """Shared fallback when fast_push straight feed fails or times out:
+        move to chute if needed, run slow load, select lane 4, slow sync +
+        checked purge + wipe."""
+        if move_to_chute:
+            self._run(go_chute)
+            self._check_abort()
+        self._nano_load_slow(slot, unclamp=not self.trim_redundant_frames)
+        self.lane4_slot = slot
+        self._save_state()
+        if self._current_tnn() != LANE4_TNN:
+            self._select_lane4()
+        self._grab_and_purge(slot, gcmd)
+        self._run("BOX_NOZZLE_CLEAN\nM400")
+
+    def _chute_fallback(self, slot, go_chute, gcmd, err, move_to_chute=True):
+        """Shared fallback once to slow sync + checked purge + wipe at chute."""
         self._check_abort()
-        gcmd.respond_info(
-            "i8-7c: %s -- moving to chute for slow sync + purge fallback"
-            % (err,))
-        self._run(go_chute)
-        self._check_abort()
+        where = "moving to chute for slow sync + purge fallback" if move_to_chute else "falling back to slow sync + purge"
+        gcmd.respond_info("i8-7c: %s -- %s" % (err, where))
+        if move_to_chute:
+            self._run(go_chute)
+            self._check_abort()
         if self._current_tnn() != LANE4_TNN:
             self._select_lane4()
         self.sync_load(slot)

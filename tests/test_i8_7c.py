@@ -894,6 +894,369 @@ class TestI8SevenColorBaseline(unittest.TestCase):
         finally:
             p.cleanup()
 
+    def test_fast_push_config_and_ready_validation(self):
+        from tests.fake_klipper import FakeConfig
+        # Refusal: fast_push_speed > fast_rate
+        with self.assertRaises(FakeConfig.error):
+            self.printer.build_addon({
+                'fast_rate': 30.0,
+                'fast_push_speed': 35.0,
+            })
+        # Default fast_push_speed matches fast_rate (30.0, or lower if fast_rate < 30)
+        addon, _ = self.printer.build_addon({'fast_rate': 25.0})
+        self.assertEqual(addon.fast_push_speed, 25.0)
+        # Refusal: fast_push with fast_moves=False
+        p2 = FakePrinter()
+        try:
+            with self.assertRaises(FakeConfig.error):
+                p2.build_addon({'fast_push': True, 'fast_moves': False})
+        finally:
+            p2.cleanup()
+        # Refusal: stop allowance eats entire pre-blade room
+        p3 = FakePrinter()
+        try:
+            with self.assertRaises(FakeConfig.error):
+                p3.build_addon({
+                    'fast_push': True,
+                    'fast_push_speed': 30.0,
+                    'fast_push_stop_allowance': 0.80,
+                    'fast_push_approach_mm': 10.0,  # room=20 < 30*0.8=24
+                })
+        finally:
+            p3.cleanup()
+        # Refusal at klippy:ready when toolhead/mcu timing APIs are missing
+        p4 = FakePrinter()
+        try:
+            del p4._objects['mcu']
+            with self.assertRaises(FakeConfig.error):
+                p4.build_addon({'fast_push': True})
+        finally:
+            p4.cleanup()
+
+    def test_fast_push_slicer_mode_and_fast_fill_below_blade(self):
+        base_opts = {
+            'purge_mode': 'slicer',
+            'purge_mm': 30.0,
+            'fast_push': True,
+            'trim_redundant_frames': True,
+            'preload_per_swap': False,
+            'cut_retract_speed': 1800.0,
+            'travel_speed': 24000.0,
+            'skip_redundant_select': True,
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+            'retract_before_cut_dwell': 0.5,
+        }
+        # Default (fast_fill_below_blade=False): below the blade uses purge_speed
+        p1 = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                         extrude_accel=500.0)
+        try:
+            addon, _ = p1.build_addon(base_opts, initial_slot='A')
+            t0 = p1.reactor.monotonic()
+            p1.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p1.gcode.responses))
+            dt_safe = p1.reactor.monotonic() - t0
+            self.assertEqual(addon.lane4_slot, 'B')
+            self.assertEqual(p1.print_stats.state, 'printing')
+            self.assertIsNone(p1.bus.clamped_slot)
+            self.assertIsNone(p1.bus.straight_active)
+            # No chute move, no wipe, no slow sync frames
+            self.assertFalse(any('X277' in s for s in p1.gcode.scripts))
+            self.assertNotIn('BOX_NOZZLE_CLEAN\nM400', p1.gcode.scripts)
+            labels = [f['label'] for f in p1.bus.frames]
+            self.assertFalse(any(l.startswith('SLOW_FEED') for l in labels))
+            # NEVER send SET_MODE_IDLE immediately before STRAIGHT_STOP
+            for a, b in zip(labels, labels[1:]):
+                self.assertFalse(a == 'SET_MODE_IDLE' and b.startswith('STRAIGHT_STOP'),
+                                 "IDLE before STRAIGHT_STOP in %s" % (labels,))
+            # Below-blade fill runs at F240 (purge_speed)
+            self.assertTrue(any('F240\nM400' in s for s in p1.gcode.scripts))
+            # ~32-38 s simulated
+            self.assertLess(dt_safe, 40.0)
+        finally:
+            p1.cleanup()
+
+        # Opt-in fast_fill_below_blade=True: faster fill, still ends at purge_speed
+        p2 = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                         extrude_accel=500.0)
+        try:
+            addon2, _ = p2.build_addon(
+                dict(base_opts, fast_fill_below_blade=True), initial_slot='A')
+            t0 = p2.reactor.monotonic()
+            p2.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p2.gcode.responses))
+            dt_fast = p2.reactor.monotonic() - t0
+            self.assertEqual(addon2.lane4_slot, 'B')
+            self.assertLess(dt_fast, dt_safe - 1.5)
+            # Final approach still at purge_speed (F240)
+            self.assertIn('M83\nG1 E5.00 F240\nM400', p2.gcode.scripts)
+        finally:
+            p2.cleanup()
+
+    def test_fast_push_stop_latency_0_03_06_15(self):
+        opts = {
+            'purge_mode': 'slicer',
+            'purge_mm': 30.0,
+            'fast_push': True,
+            'trim_redundant_frames': True,
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+        }
+        # 0.0 s and 0.3 s stop ack: within allowance & limit -> succeed chute-free
+        for delay in (0.0, 0.3):
+            p = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                            extrude_accel=500.0)
+            try:
+                p.bus.straight_stop_delay = delay
+                addon, _ = p.build_addon(opts, initial_slot='A')
+                p.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p.gcode.responses))
+                self.assertEqual(addon.lane4_slot, 'B')
+                self.assertEqual(p.print_stats.state, 'printing')
+                self.assertFalse(any('X277' in s for s in p.gcode.scripts),
+                                 "delay=%.1f unexpectedly fell back" % delay)
+                self.assertIsNone(p.bus.clamped_slot)
+            finally:
+                p.cleanup()
+
+        # 0.6 s and 1.5 s stop ack: MUST count as failed push -> chute fallback
+        for delay in (0.6, 1.5):
+            p = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                            extrude_accel=500.0)
+            try:
+                p.bus.straight_stop_delay = delay
+                addon, _ = p.build_addon(opts, initial_slot='A')
+                p.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p.gcode.responses))
+                self.assertEqual(addon.lane4_slot, 'B')
+                self.assertEqual(p.print_stats.state, 'printing')
+                self.assertTrue(any('late stop' in m for m in p.gcode.responses),
+                                "delay=%.1f did not report late stop" % delay)
+                self.assertTrue(any('X277' in s for s in p.gcode.scripts),
+                                "delay=%.1f did not fall back to chute" % delay)
+                self.assertIn('BOX_NOZZLE_CLEAN\nM400', p.gcode.scripts)
+                self.assertIsNone(p.bus.clamped_slot)
+            finally:
+                p.cleanup()
+
+    def test_fast_push_start_delays_0_025_05(self):
+        opts = {
+            'purge_mode': 'slicer',
+            'purge_mm': 30.0,
+            'fast_push': True,
+            'trim_redundant_frames': True,
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+        }
+        # 0.0 s and 0.25 s toolhead start delay: succeed chute-free on first swap
+        for bts in (0.0, 0.25):
+            p = FakePrinter(initial_tnn='T1D', buffer_time_start=bts,
+                            extrude_accel=500.0)
+            try:
+                addon, _ = p.build_addon(opts, initial_slot='A')
+                p.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p.gcode.responses))
+                self.assertEqual(addon.lane4_slot, 'B')
+                self.assertFalse(any('X277' in s for s in p.gcode.scripts),
+                                 "bts=%.2f unexpectedly fell back" % bts)
+                self.assertAlmostEqual(addon._e_start_delay_est, bts, places=2)
+            finally:
+                p.cleanup()
+
+        # 0.50 s unexpected start delay: swap 1 detects overshoot past pre-blade
+        # room -> counts as late start & falls back safely, learns 0.50 s delay;
+        # swap 2 queues earlier and succeeds chute-free!
+        p5 = FakePrinter(initial_tnn='T1D', buffer_time_start=0.50,
+                         extrude_accel=500.0)
+        try:
+            addon5, _ = p5.build_addon(opts, initial_slot='A')
+            p5.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p5.gcode.responses))
+            self.assertEqual(addon5.lane4_slot, 'B')
+            self.assertTrue(any('late start' in m for m in p5.gcode.responses))
+            self.assertTrue(any('X277' in s for s in p5.gcode.scripts))
+            self.assertAlmostEqual(addon5._e_start_delay_est, 0.50, places=2)
+            # Second swap now pre-compensates 0.50 s and stays chute-free
+            p5.gcode.scripts.clear()
+            p5.gcode.responses.clear()
+            p5.gcode.commands['T5'](FakeGCodeCommand('T5', {}, p5.gcode.responses))
+            self.assertEqual(addon5.lane4_slot, 'C')
+            self.assertFalse(any('X277' in s for s in p5.gcode.scripts))
+        finally:
+            p5.cleanup()
+
+    def test_fast_push_chute_mode_and_after_other_lane_stops_before_blade(self):
+        # T0 -> T4 (initial_tnn='T1A') with fast_push + retract_before_cut_mm:
+        # chute path MUST select lane 4 before feeding and stop fast motion
+        # strictly before the blade (treating L as 0).
+        p = FakePrinter(initial_tnn='T1A', buffer_time_start=0.25,
+                        extrude_accel=500.0)
+        try:
+            opts = {
+                'purge_mode': 'slicer',  # forces chute path because T1A != T1D
+                'purge_mm': 30.0,
+                'fast_push': True,
+                'fast_fill_below_blade': True,
+                'trim_redundant_frames': True,
+                'blade_to_nozzle_mm': 30.0,
+                'retract_before_cut_mm': 20.0,
+            }
+            addon, _ = p.build_addon(opts, initial_slot='A')
+            p.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p.gcode.responses))
+            self.assertEqual(addon.lane4_slot, 'B')
+            self.assertEqual(p.print_stats.state, 'printing')
+            self.assertTrue(any('X277' in s for s in p.gcode.scripts))
+            # Fast remainder above blade is 4.0 mm (25 - 21), then 5.0 mm @ F240
+            # to blade, then 30.0 mm @ F240 purge — zero fast motion below blade!
+            self.assertIn('M83\nG1 E4.00 F1800\nM400', p.gcode.scripts)
+            self.assertIn('M83\nG1 E5.00 F240\nM400', p.gcode.scripts)
+            self.assertIn('M83\nG1 E30.00 F240\nM400', p.gcode.scripts)
+            self.assertIn('BOX_NOZZLE_CLEAN\nM400', p.gcode.scripts)
+            self.assertIsNone(p.bus.clamped_slot)
+        finally:
+            p.cleanup()
+
+        # Pure chute mode with fast_push + straight_feed timeout -> slow fallback
+        p2 = FakePrinter(initial_tnn='T1A', buffer_time_start=0.25,
+                         extrude_accel=500.0)
+        try:
+            p2.bus.straight_no_sensor = True
+            addon2, _ = p2.build_addon({
+                'purge_mode': 'chute',
+                'purge_mm': 30.0,
+                'fast_push': True,
+                'fast_load_timeout': 3.0,
+            }, initial_slot='A')
+            p2.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p2.gcode.responses))
+            self.assertEqual(addon2.lane4_slot, 'B')
+            self.assertEqual(p2.print_stats.state, 'printing')
+            labels = [f['label'] for f in p2.bus.frames]
+            self.assertTrue(any(l.startswith('SLOW_FEED_B_30') for l in labels))
+            self.assertIsNone(p2.bus.clamped_slot)
+        finally:
+            p2.cleanup()
+
+    def test_fast_push_pause_after_hit_coupled_and_stop_records_slot_and_recovers(self):
+        opts = {
+            'purge_mode': 'slicer',
+            'purge_mm': 30.0,
+            'fast_push': True,
+            'trim_redundant_frames': True,
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+        }
+        for phase in ('fast_push_after_hit', 'fast_push_coupled', 'fast_push_stop'):
+            p = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                            extrude_accel=500.0)
+            try:
+                addon, _ = p.build_addon(opts, initial_slot='A')
+                p.bus.pause_on_phase = phase
+                p.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p.gcode.responses))
+
+                self.assertFalse(addon.in_change)
+                self.assertEqual(p.print_stats.state, 'paused')
+                self.assertEqual(p.gcode.pause_calls, 0)
+                # Slot B MUST already be recorded because sensor triggered!
+                self.assertEqual(addon.lane4_slot, 'B',
+                                 "phase=%s left lane4_slot=%s" % (phase, addon.lane4_slot))
+                self.assertTrue(p.sensor.detected)
+                self.assertIsNone(p.bus.clamped_slot)
+                self.assertIsNone(p.bus.straight_active)
+                self.assertTrue(p.sensor.enabled)
+                self.assertTrue(p.odometer.enabled)
+                self.assertTrue(p.bus.preload_enabled)
+                self.assertFalse(p.gcode.relative_e)
+                # Recovery message MUST name SEVENC_ENGAGE SLOT=B (never SEVENC_CHANGE)
+                msgs = [m for m in p.gcode.responses if 'Do NOT resume yet' in m]
+                self.assertEqual(len(msgs), 1, "phase=%s msgs=%s" % (phase, p.gcode.responses))
+                self.assertIn('SEVENC_ENGAGE SLOT=B', msgs[0])
+                self.assertNotIn('SEVENC_CHANGE', msgs[0])
+                # Running the exact named command while paused MUST succeed!
+                p.bus.pause_on_phase = None
+                addon.cmd_ENGAGE(FakeGCodeCommand('SEVENC_ENGAGE', {'SLOT': 'B'},
+                                                  p.gcode.responses))
+                self.assertEqual(addon.lane4_slot, 'B')
+                self.assertTrue(p.sensor.detected)
+                self.assertIsNone(p.bus.clamped_slot)
+            finally:
+                p.cleanup()
+
+    def test_fast_push_finally_exceptions_do_not_hide_error_or_leave_clamped(self):
+        opts = {
+            'purge_mode': 'slicer',
+            'purge_mm': 30.0,
+            'fast_push': True,
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+        }
+        # 1. _stop_straight raises during a pause abort: original pause error is
+        #    preserved AND fallback _stop() still unclamps the slot!
+        p1 = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                         extrude_accel=500.0)
+        try:
+            addon1, _ = p1.build_addon(opts, initial_slot='A')
+            p1.bus.pause_on_phase = 'fast_push_coupled'
+            p1.bus.raise_on_straight_stop = True
+            p1.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p1.gcode.responses))
+            self.assertIsNone(p1.bus.clamped_slot)
+            self.assertFalse(addon1.in_change)
+            self.assertTrue(any('print paused during lane-4 change' in m
+                                for m in p1.gcode.responses))
+            self.assertTrue(p1.sensor.enabled)
+            self.assertTrue(p1.odometer.enabled)
+        finally:
+            p1.cleanup()
+
+        # 2. _unclamp raises during a pause abort: original pause error is preserved!
+        p2 = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                         extrude_accel=500.0)
+        try:
+            addon2, _ = p2.build_addon(opts, initial_slot='A')
+            p2.bus.pause_on_phase = 'fast_push_coupled'
+            p2.bus.raise_on_unclamp = 'B'
+            p2.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p2.gcode.responses))
+            self.assertFalse(addon2.in_change)
+            self.assertTrue(any('print paused during lane-4 change' in m
+                                for m in p2.gcode.responses))
+            self.assertTrue(p2.sensor.enabled)
+            self.assertTrue(p2.odometer.enabled)
+        finally:
+            p2.cleanup()
+
+    def test_fast_push_slower_extruder_surplus_bound(self):
+        # Extruder slower than Nano (20 mm/s vs 30 mm/s): Nano stops early so
+        # surplus <= fast_push_max_surplus_mm (8 mm) at 0.0 and 0.3 s ack,
+        # and fails at 0.6 s ack (17 mm > 8 mm).
+        opts = {
+            'purge_mode': 'slicer',
+            'purge_mm': 30.0,
+            'fast_push': True,
+            'fast_push_speed': 20.0,
+            'fast_push_max_surplus_mm': 8.0,
+            'trim_redundant_frames': True,
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_mm': 20.0,
+        }
+        p_ok = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                           extrude_accel=500.0)
+        try:
+            p_ok.bus.straight_stop_delay = 0.3
+            addon, _ = p_ok.build_addon(opts, initial_slot='A')
+            plan = addon._fast_push_plan(20.0)
+            self.assertAlmostEqual(plan['t_push'], 0.50, places=2)
+            self.assertAlmostEqual(plan['t_allow'], 0.30, places=2)
+            p_ok.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_ok.gcode.responses))
+            self.assertEqual(addon.lane4_slot, 'B')
+            self.assertFalse(any('X277' in s for s in p_ok.gcode.scripts))
+        finally:
+            p_ok.cleanup()
+
+        p_late = FakePrinter(initial_tnn='T1D', buffer_time_start=0.25,
+                             extrude_accel=500.0)
+        try:
+            p_late.bus.straight_stop_delay = 0.6
+            addon2, _ = p_late.build_addon(opts, initial_slot='A')
+            p_late.gcode.commands['T4'](FakeGCodeCommand('T4', {}, p_late.gcode.responses))
+            self.assertEqual(addon2.lane4_slot, 'B')
+            self.assertTrue(any('late stop' in m for m in p_late.gcode.responses))
+            self.assertTrue(any('X277' in s for s in p_late.gcode.scripts))
+        finally:
+            p_late.cleanup()
+
 
 if __name__ == '__main__':
     unittest.main()
