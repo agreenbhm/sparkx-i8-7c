@@ -15,12 +15,12 @@ on the i8, taken from Creality Print 7.3's `SPARKX i8 0.4 nozzle` profile:
 |---|---|
 | `presets/machine/SPARKX i8 0.4 nozzle (i8-7c).json` | printer |
 | `presets/process/0.20mm Standard @SPARKX i8 (i8-7c).json` | process (default, chute mode) |
-| `presets/process/0.20mm Standard Chute-Free @SPARKX i8 (i8-7c).json` | process (optional, for `purge_mode: slicer`: prime tower + flush into infill on) |
+| `presets/process/0.20mm Standard Chute-Free @SPARKX i8 (i8-7c).json` | process (optional, for `purge_mode: slicer`: prime tower + flush into infill on; keep the tower on, without it the tool-change G-code flushes at the chute) |
 | `presets/filament/Hyper PLA @SPARKX i8 (i8-7c).json`, `Generic PLA …` | filaments |
 
 ## Install
 1. In OrcaSlicer, add the system printer **Creality → SPARKX i7 0.4 nozzle** once (the presets inherit from it).
-2. **File → Import → Import Configs…** and select the four `.json` files.
+2. **File → Import → Import Configs…** and select the `.json` files (the Chute-Free process is optional).
 3. Select the printer **SPARKX i8 0.4 nozzle (i8-7c)**.
 
 ## Flush multiplier (important for waste and chute-free mode)

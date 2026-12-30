@@ -13,6 +13,9 @@ compromising flush completeness.
 
 ## What to Do First (Hardware Test Order)
 
+> **Testing on a printer?** Follow [`testing-faster-swaps.md`](testing-faster-swaps.md): install, exact commands, pass/stop
+> conditions, roll-back and what to report. The list below is the short version with the reasoning.
+
 Enable and prove one group at a time (idle cold/warm first, then a short test print):
 
 1. **(a) Slicer lane analysis (zero firmware risk):** Run `slicer/orca/i8_postprocess.py --analyze-lanes` on a

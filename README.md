@@ -148,6 +148,7 @@ with the new version before printing.
 | `SEVENC_ENGAGE [SLOT=]` | Recovery: filament sits at the lane-4 sensor but isn't in the nozzle → pull it in and purge (idle or paused) |
 | `SEVENC_NANO_UNLOAD_ALL [MM=250] [SLOTS=ABCD]` | Park every Nano slot back from the hub (idle only; refuses if lane 4 holds filament unless `FORCE=1`) |
 | `SEVENC_NANO_UNLOAD SLOT=` / `SEVENC_NANO_LOAD SLOT=` / `SEVENC_NANO_STOP SLOT=` | Drive one Nano slot directly |
+| `SEVENC_BENCH_PUSH [SLOTS=ABCD] [SPEEDS=30] [REPEAT=2]` | Test `fast_push` with real swaps at the chute (idle only, about 6 min; only an emergency stop cancels it) |
 | `T3`–`T6` | Wrapped when `wrap_tools: True`: swap the Nano slot if needed, then run the stock `T3` |
 
 Main settings in `i8_7c.cfg`: `wrap_tools`, `slot_t3`…`slot_t6` (tool → slot map), `purge_mm`, `sync_count`,
@@ -159,9 +160,15 @@ default keeps stock behavior): `trim_redundant_frames`, `sync_stop_each_round`, 
 `blade_to_nozzle_mm` on your hotend *(inferred, untested)*: prefer measuring cutter-blade plane to nozzle orifice
 directly on the cold, powered-off hotend so the reading is never larger than the real distance; a hot dark-to-light
 cut/extrude check is only a rough cross-check (molten flow and contact slack shift it either way) — if you do both,
-enter the smallest reading. Startup enforces `retract_before_cut_mm <= blade_to_nozzle_mm - 5`; prove it on hardware
+enter the smallest reading. Startup enforces
+`retract_before_cut_mm <= blade_to_nozzle_mm - retract_before_cut_margin_mm` (default 5, minimum 2); prove it on hardware
 by stepping `retract_before_cut_mm` up from 5 mm and inspecting every removed strand for a square cut end, stopping
 and backing off 5 mm at the first uncut or stringy end.
+
+**Experimental faster swaps (simulation only, not yet run on a printer, off by default):** `purge_mode: slicer` (direct Nano → Nano
+swaps skip the chute and purge in the prime tower and infill) and `fast_push`. Limitations, staged test procedure and roll-back:
+[`docs/testing-faster-swaps.md`](docs/testing-faster-swaps.md). Analysis: [`docs/faster-swaps.md`](docs/faster-swaps.md).
+
 Every option and its default is in [`klipper/extras/i8_7c.py`](klipper/extras/i8_7c.py).
 
 ## 🩺 Troubleshooting
