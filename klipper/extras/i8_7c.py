@@ -136,12 +136,15 @@ class I8SevenColor:
             'skip_redundant_select', False)
         # optional pre-cut retract to pull hot filament out of the melt zone
         # before cutting only the deformed tip (0 = off, keeps today's cut).
-        # Requires a measured blade_to_nozzle_mm and a >= 5 mm safety margin
-        # so the cutter cannot close on air and send an uncut tip into the hub.
+        # Requires a measured blade_to_nozzle_mm and a configurable safety
+        # margin (default 5 mm, minimum 2 mm) so the cutter cannot close on
+        # air and send an uncut tip into the hub.
         self.blade_to_nozzle = config.getfloat(
             'blade_to_nozzle_mm', 0., minval=0., maxval=80.)
+        self.retract_before_cut_margin = config.getfloat(
+            'retract_before_cut_margin_mm', 5., minval=2., maxval=30.)
         self.retract_before_cut = config.getfloat(
-            'retract_before_cut_mm', 0., minval=0., maxval=40.)
+            'retract_before_cut_mm', 0., minval=0., maxval=60.)
         self.retract_before_cut_speed = config.getfloat(
             'retract_before_cut_speed', 1800., above=0.)
         self.retract_before_cut_dwell = config.getfloat(
@@ -151,13 +154,13 @@ class I8SevenColor:
                 raise config.error(
                     "%s: retract_before_cut_mm requires blade_to_nozzle_mm "
                     "to be measured and set (> 0)" % (self.name,))
-            if self.retract_before_cut > self.blade_to_nozzle - 5.:
+            max_retract = self.blade_to_nozzle - self.retract_before_cut_margin
+            if self.retract_before_cut > max_retract:
                 raise config.error(
                     "%s: retract_before_cut_mm (%.1f) must be <= "
-                    "blade_to_nozzle_mm - 5 (%.1f) so the tip stays below "
-                    "the cutter blade"
-                    % (self.name, self.retract_before_cut,
-                       self.blade_to_nozzle - 5.))
+                    "blade_to_nozzle_mm - retract_before_cut_margin_mm (%.1f) "
+                    "so the tip stays below the cutter blade"
+                    % (self.name, self.retract_before_cut, max_retract))
         self.default_temp = config.getfloat('default_temp', 220., minval=180., maxval=300.)
         self.z_hop = config.getfloat('z_hop', 2., minval=0., maxval=10.)
         self.travel_speed = config.getfloat('travel_speed', 12000., above=0.)

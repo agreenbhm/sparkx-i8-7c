@@ -400,13 +400,35 @@ class TestI8SevenColorBaseline(unittest.TestCase):
                 'blade_to_nozzle_mm': 30.0,
                 'retract_before_cut_mm': 26.0,
             })
-        # Accepted: exact 5 mm safety margin (25.0 <= 30.0 - 5.0)
+        # Accepted: exact 5 mm default safety margin (25.0 <= 30.0 - 5.0)
         addon, _ = self.printer.build_addon({
             'blade_to_nozzle_mm': 30.0,
             'retract_before_cut_mm': 25.0,
         })
         self.assertEqual(addon.blade_to_nozzle, 30.0)
         self.assertEqual(addon.retract_before_cut, 25.0)
+        self.assertEqual(addon.retract_before_cut_margin, 5.0)
+
+        # Configurable margin: minimum 2 mm enforced
+        with self.assertRaises(FakeConfig.error):
+            self.printer.build_addon({
+                'blade_to_nozzle_mm': 30.0,
+                'retract_before_cut_margin_mm': 1.9,
+                'retract_before_cut_mm': 20.0,
+            })
+        with self.assertRaises(FakeConfig.error):
+            self.printer.build_addon({
+                'blade_to_nozzle_mm': 30.0,
+                'retract_before_cut_margin_mm': 2.0,
+                'retract_before_cut_mm': 28.5,
+            })
+        addon2, _ = self.printer.build_addon({
+            'blade_to_nozzle_mm': 30.0,
+            'retract_before_cut_margin_mm': 2.0,
+            'retract_before_cut_mm': 28.0,
+        })
+        self.assertEqual(addon2.retract_before_cut_margin, 2.0)
+        self.assertEqual(addon2.retract_before_cut, 28.0)
 
     def test_overlap_and_warm_cut_options_save_time_and_preserve_safety(self):
         # Warm mid-print swap: skips pre-cut chute detour, fast cut retract,
