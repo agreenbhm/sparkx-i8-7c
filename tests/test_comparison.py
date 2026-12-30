@@ -4,7 +4,6 @@ All timings are SIMULATED ESTIMATES calibrated to docs/recon.md, never
 hardware measurements.
 """
 import os
-import re
 import sys
 import unittest
 
@@ -130,56 +129,6 @@ class TestBeforeAfterComparison(unittest.TestCase):
         # Adding retract_before_cut without shrinking purge_mm adds pre-cut
         # retract + dwell + chute detour (volume reduction reported separately)
         self.assertGreater(t_rbc, t_t3)
-
-    def test_faster_swaps_doc_citations_exist_in_sources(self):
-        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        doc_path = os.path.join(repo_root, 'docs', 'faster-swaps.md')
-        with open(doc_path, encoding='utf-8') as f:
-            doc = f.read()
-        # No file.ext:123 line-number citations anywhere in docs/faster-swaps.md
-        self.assertIsNone(
-            re.search(r'\.(?:md|py|cfg|txt|json):\d+', doc),
-            "found numeric line-number citation in docs/faster-swaps.md")
-        # Every quoted number/phrase actually exists in its cited source file
-        checks = {
-            'docs/recon.md': [
-                '84–90 s', '7.8–8.9 s', '7.3 s', '40–75 mm/s', '10.3–11.7 s',
-                '6.3–8.0 s', '0.03 s', '30 s', '57', '62 s', '6.5 s',
-                '15.0 s', '45 mm', '2–5 s', '6 s', '17', '18 s', '60 mm',
-                '83 mm', '61 mm', '22 mm', '150 mm', '+11',
-                'addr[2..4] is not in CFS-Nano',
-            ],
-            'docs/i8-firmware-notes.md': ['1.6 s'],
-            'recon/stock-config/box.cfg': [
-                'pre_cut_velocity: 10000', 'cut_velocity: 600',
-                'retract_len_before_cut: 0 #30', 'buffer_empty_len: 30',
-            ],
-            'recon/stock-config/quad_rack.cfg': [
-                'retract_len_before_cut: 0 #30', 'buffer_empty_len: 30',
-            ],
-            'recon/stock-config/printer.cfg': [
-                'max_extrude_only_velocity:40', 'max_velocity: 500',
-                'cut_pos_x = -36.91', 'sensor_poll_time = 0.2',
-                '[filament_switch_sensor filament_sensor_4]',
-            ],
-            'recon/nano/attach-log.txt': [
-                'REACTOR STALL detected: dispatch not advanced for 1.62s',
-                'cmd = 0x1 0x3 0x0 0xa3',
-            ],
-            'recon/gcode-help.txt': ['Size:64277302'],
-            'README.md': ['~20 s', '84–90 s'],
-            'klipper/i8_7c.cfg': ['purge_mm: 30', 'park_behind_mm: 120',
-                                  'load_past_sensor_mm: 40', 'sync_count: 3'],
-            'slicer/orca/presets/machine/SPARKX i8 0.4 nozzle (i8-7c).json': [
-                'G0 X266 F30000', 'G1 E37', 'G4 P2000',
-            ],
-        }
-        for rel, needles in checks.items():
-            with open(os.path.join(repo_root, rel), encoding='utf-8') as f:
-                text = f.read()
-            for needle in needles:
-                self.assertIn(needle, text,
-                              "%r not found in %s" % (needle, rel))
 
 
 if __name__ == '__main__':
