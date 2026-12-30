@@ -603,7 +603,10 @@ class FakeGCode:
         # Stock T3 re-arms sensor_4 and odometer while printing (recon.md L262)
         ps = self.printer.lookup_object('print_stats')
         bus = self.printer.lookup_object('_fake_bus')
-        if (bus.pause_on_phase == 'post_load_select'
+        if (bus.pause_on_phase == 'first_select'
+                and self.select_t3_calls == 1):
+            ps.state = 'paused'
+        elif (bus.pause_on_phase == 'post_load_select'
                 and self.select_t3_calls == 2):
             ps.state = 'paused'
         if ps.state == 'printing':

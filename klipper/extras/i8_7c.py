@@ -586,24 +586,26 @@ class I8SevenColor:
                             "sensor", slot, first, self._res(r))
         self.reactor.pause(self.reactor.monotonic() + 0.5)
         pulled, extra_steps = first, 0
-        while self._sensor():
-            self._check_abort()
-            if pulled >= self.load_max:
-                raise ChangeError("slot %s: sensor still detects after %d mm "
-                                  "retract" % (slot, pulled))
-            self._retract_fast(slot, 20, idle=False)
-            self.reactor.pause(self.reactor.monotonic() + 1.0)
-            pulled += 20
-            extra_steps += 1
-        if extra_steps:
-            # cleared late: still park the full distance behind the hub
-            self._retract_fast(slot, self.park_extra, idle=False)
-            self.reactor.pause(self.reactor.monotonic()
-                               + self.park_extra / 40. + 0.5)
-            pulled += self.park_extra
-        if not self.trim_redundant_frames:
-            self._set_idle()
-        self._unclamp(slot)
+        try:
+            while self._sensor():
+                self._check_abort()
+                if pulled >= self.load_max:
+                    raise ChangeError("slot %s: sensor still detects after %d mm "
+                                      "retract" % (slot, pulled))
+                self._retract_fast(slot, 20, idle=False)
+                self.reactor.pause(self.reactor.monotonic() + 1.0)
+                pulled += 20
+                extra_steps += 1
+            if extra_steps:
+                # cleared late: still park the full distance behind the hub
+                self._retract_fast(slot, self.park_extra, idle=False)
+                self.reactor.pause(self.reactor.monotonic()
+                                   + self.park_extra / 40. + 0.5)
+                pulled += self.park_extra
+        finally:
+            if not self.trim_redundant_frames:
+                self._set_idle()
+            self._unclamp(slot)
         w1 = self._wheel_safe(slot)
         moved = (w0 - w1) if (w0 is not None and w1 is not None) else None
         logging.info("i8_7c: fast unload %s total=%d (+%d top-ups) wheel=%s "
@@ -653,7 +655,7 @@ class I8SevenColor:
                 logging.warning("i8_7c: straight stop %s, fallback stop",
                                 self._res(rs))
                 self._stop(slot)
-            if aborted and self.trim_redundant_frames:
+            if aborted:
                 self._unclamp(slot)
         t_feed = self.reactor.monotonic() - start
         if not hit:
@@ -941,11 +943,8 @@ class I8SevenColor:
         toolhead = self.printer.lookup_object('toolhead')
         extruder = self.printer.lookup_object('extruder')
         now = self.reactor.monotonic()
-        ext_st = extruder.get_status(now)
-        target = ext_st.get('target', 0.)
-        cur_temp = ext_st.get('temperature', 0.)
+        target = extruder.get_status(now).get('target', 0.)
         temp = target if target >= 180. else self.default_temp
-        warm_at_temp = (target >= 180. and abs(cur_temp - temp) <= 3.)
         chute_x, chute_y = self._chute_pos()
         self.in_change = True
         self.change_started_printing = False
@@ -965,6 +964,12 @@ class I8SevenColor:
             self._save_state()
             self._grab_and_purge(slot, gcmd)
             self._run("BOX_NOZZLE_CLEAN\nM400")
+        except Exception:
+            try:
+                self._run("RESTORE_GCODE_STATE NAME=SEVENC_CHANGE")
+            except Exception:
+                logging.exception("i8_7c: restore after failed engage")
+            raise
         finally:
             self.in_change = False
             self._preload(True)
@@ -972,15 +977,28 @@ class I8SevenColor:
         self._run("RESTORE_GCODE_STATE NAME=SEVENC_CHANGE")
         gcmd.respond_info("i8-7c: lane 4 slot %s engaged" % (slot,))
 
-    def _fail(self, gcmd, err):
+    def _fail(self, gcmd, err, started_printing=False, slot=None):
         msg = "i8-7c: lane-4 change failed: %s" % (err,)
         logging.error(msg)
-        if self._printing():
+        state = self._print_state()
+        target = slot or self.lane4_slot or '?'
+        if target in SLOTS and self.lane4_slot == target and self._sensor():
+            recovery = "SEVENC_ENGAGE SLOT=%s" % (target,)
+        else:
+            recovery = "SEVENC_CHANGE SLOT=%s" % (target,)
+        if state == 'printing':
             gcmd.respond_info(msg + " -- pausing. Fix the cause (spool "
-                              "drag, tangle, jam), then SEVENC_ENGAGE (or "
-                              "SEVENC_CHANGE SLOT=%s if lane 4 is empty) and "
-                              "RESUME." % (self.lane4_slot or '?',))
+                              "drag, tangle, jam), then run %s and RESUME."
+                              % (recovery,))
             self._run("PAUSE")
+            return
+        if started_printing:
+            if state == 'paused':
+                gcmd.respond_info(
+                    msg + " -- aborted (print is paused). Do NOT resume yet: "
+                    "run %s, then RESUME." % (recovery,))
+            else:
+                gcmd.respond_info(msg + " -- aborted (print is %s)." % (state,))
             return
         raise gcmd.error(msg)
 
@@ -990,10 +1008,11 @@ class I8SevenColor:
     def _cmd_tool(self, tool, gcmd):
         slot = self.tool_map[tool]
         if slot != self.lane4_slot or not self._sensor():
+            was_printing = self._print_state() == 'printing'
             try:
                 self.lane4_change(slot, gcmd)
             except ChangeError as e:
-                self._fail(gcmd, e)
+                self._fail(gcmd, e, started_printing=was_printing, slot=slot)
                 return
         orig = self.orig_tools.get('T3')
         if orig is not None:
@@ -1036,10 +1055,11 @@ class I8SevenColor:
 
     def cmd_LANE4_CHANGE(self, gcmd):
         slot = self._slot_param(gcmd)
+        was_printing = self._print_state() == 'printing'
         try:
             self.lane4_change(slot, gcmd)
         except ChangeError as e:
-            self._fail(gcmd, e)
+            self._fail(gcmd, e, started_printing=was_printing, slot=slot)
 
     def cmd_NANO_UNLOAD(self, gcmd):
         self._idle_check(gcmd)

@@ -492,6 +492,101 @@ class TestI8SevenColorBaseline(unittest.TestCase):
         labels = [f['label'] for f in self.printer.bus.frames]
         self.assertFalse(any(l.startswith('FAST_RETRACT_A') for l in labels))
 
+    def test_lane4_engage_restores_gcode_state_on_failure(self):
+        self.printer.print_stats.state = 'paused'
+        addon, _ = self.printer.build_addon({'purge_mm': 30.0}, initial_slot='B')
+        self.printer.bus.tip_pos['B'] = 40.0
+        self.printer.bus._update_sensor()
+        self.printer.bus.fail_grab_attempts = 2
+        self.assertFalse(self.printer.gcode.relative_e)
+        gcmd = FakeGCodeCommand('SEVENC_ENGAGE', {'SLOT': 'B'},
+                                self.printer.gcode.responses)
+        with self.assertRaises(FakeGCodeCommand.error):
+            addon.cmd_ENGAGE(gcmd)
+        self.assertFalse(self.printer.gcode.relative_e)
+        self.assertFalse(addon.in_change)
+        self.assertTrue(self.printer.sensor.enabled)
+        self.assertTrue(self.printer.odometer.enabled)
+        self.assertTrue(self.printer.bus.preload_enabled)
+
+    def test_fail_avoids_double_pause_and_reports_error_when_paused(self):
+        # 1. Pause at the first lane select (old slot A still at sensor!):
+        #    must tell the user SEVENC_CHANGE SLOT=B and NEVER SEVENC_ENGAGE,
+        #    and running that command while paused must load slot B.
+        addon, _ = self.printer.build_addon({'purge_mm': 30.0})
+        self.printer.bus.pause_on_phase = 'first_select'
+        self._run_tool('T4')
+        self.assertEqual(addon.lane4_slot, 'A')
+        self.assertTrue(self.printer.sensor.detected)
+        self.assertEqual(self.printer.gcode.pause_calls, 0)
+        abort_msgs = [m for m in self.printer.gcode.responses
+                      if 'Do NOT resume yet' in m]
+        self.assertEqual(len(abort_msgs), 1)
+        self.assertIn('SEVENC_CHANGE SLOT=B', abort_msgs[0])
+        self.assertNotIn('SEVENC_ENGAGE', abort_msgs[0])
+        # Execute the named recovery command while paused -> slot B loaded
+        self.printer.bus.pause_on_phase = None
+        addon.cmd_LANE4_CHANGE(
+            FakeGCodeCommand('SEVENC_CHANGE', {'SLOT': 'B'},
+                             self.printer.gcode.responses))
+        self.assertEqual(addon.lane4_slot, 'B')
+        self.assertTrue(self.printer.sensor.detected)
+
+        # 2. Two failed grabs during a print: slot B is already at the sensor,
+        #    so the message must name SEVENC_ENGAGE SLOT=B (never SEVENC_CHANGE),
+        #    and running SEVENC_ENGAGE SLOT=B while paused after fixing spool
+        #    drag must engage slot B cleanly.
+        p_grab = FakePrinter()
+        try:
+            addon_g, _ = p_grab.build_addon({'purge_mm': 30.0})
+            p_grab.bus.fail_grab_attempts = 2
+            p_grab.gcode.commands['T4'](
+                FakeGCodeCommand('T4', {}, p_grab.gcode.responses))
+            self.assertEqual(p_grab.print_stats.state, 'paused')
+            self.assertEqual(p_grab.gcode.pause_calls, 1)
+            fail_msgs = [m for m in p_grab.gcode.responses
+                         if 'lane-4 change failed' in m]
+            self.assertEqual(len(fail_msgs), 1)
+            self.assertIn('SEVENC_ENGAGE SLOT=B', fail_msgs[0])
+            self.assertNotIn('SEVENC_CHANGE', fail_msgs[0])
+            # Fix spool drag and run the named command while paused
+            p_grab.bus.fail_grab_attempts = 0
+            p_grab.bus.grab_attempts = 0
+            addon_g.cmd_ENGAGE(
+                FakeGCodeCommand('SEVENC_ENGAGE', {'SLOT': 'B'},
+                                 p_grab.gcode.responses))
+            self.assertEqual(addon_g.lane4_slot, 'B')
+            self.assertTrue(p_grab.sensor.detected)
+            self.assertGreaterEqual(p_grab.odometer.get_pulse_count(), 8)
+        finally:
+            p_grab.cleanup()
+
+        # 3. Manual SEVENC_CHANGE run while already paused that fails: raises
+        #    gcmd.error instead of silently calling PAUSE (no-op)
+        p2 = FakePrinter(print_state='paused')
+        try:
+            addon2, _ = p2.build_addon({'purge_mm': 30.0})
+            p2.bus.fail_grab_attempts = 2
+            gcmd = FakeGCodeCommand('SEVENC_CHANGE', {'SLOT': 'B'},
+                                    p2.gcode.responses)
+            with self.assertRaises(FakeGCodeCommand.error):
+                addon2.cmd_LANE4_CHANGE(gcmd)
+            self.assertEqual(p2.gcode.pause_calls, 0)
+        finally:
+            p2.cleanup()
+
+    def test_abort_during_unload_topup_unclamps_slot(self):
+        addon, _ = self.printer.build_addon({'purge_mm': 30.0})
+        # Initial fast retract doesn't clear sensor -> enters top-up loop,
+        # and print pauses after initial fast retract
+        self.printer.bus.extra_clear_mm = 150.0
+        self.printer.bus.pause_on_phase = 'unload'
+        self._run_tool('T4')
+        self.assertFalse(addon.in_change)
+        self.assertIsNone(self.printer.bus.clamped_slot)
+        self.assertTrue(self.printer.sensor.enabled)
+        self.assertTrue(self.printer.odometer.enabled)
+
 
 if __name__ == '__main__':
     unittest.main()
